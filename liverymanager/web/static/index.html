@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiveryManager</title>
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9992;</text></svg>">
+</head>
+<body>
+
+<div id="boot" class="boot">Loading your library…</div>
+
+<!-- ============================ SETUP ============================ -->
+<section id="setup" class="setup hidden">
+  <div class="setup-card">
+    <div class="setup-head">
+      <div class="logo">✈</div>
+      <div>
+        <h1>LiveryManager</h1>
+        <p class="muted">Point this at your X-Plane 12 folder to get started.</p>
+      </div>
+    </div>
+
+    <div id="detected-block" class="hidden">
+      <h2>Installations found</h2>
+      <div id="detected-list" class="detected-list"></div>
+      <div class="divider"><span>or enter it yourself</span></div>
+    </div>
+
+    <label class="field">
+      <span>X-Plane 12 folder</span>
+      <div class="field-row">
+        <input id="path-input" type="text" spellcheck="false"
+               placeholder="/path/to/X-Plane 12" autocomplete="off">
+        <button id="check-btn" class="btn">Check</button>
+      </div>
+    </label>
+
+    <div id="validation" class="validation hidden"></div>
+
+    <div class="setup-actions">
+      <button id="save-btn" class="btn primary" disabled>Use this folder</button>
+      <button id="redetect-btn" class="btn ghost">Search again</button>
+    </div>
+
+    <p class="hint">
+      LiveryManager reads <code>&lt;X-Plane 12&gt;/Aircraft</code> and finds every
+      <code>liveries</code> folder. Nothing is changed until you ask for it.
+    </p>
+  </div>
+</section>
+
+<!-- ============================ APP ============================ -->
+<div id="app" class="app hidden">
+  <header class="topbar">
+    <div class="brand"><span class="logo small">✈</span> LiveryManager</div>
+
+    <div class="search-wrap">
+      <input id="search" type="search" placeholder="Search liveries, airlines, tags…  ( / )" autocomplete="off">
+    </div>
+
+    <div class="stats" id="stats"></div>
+
+    <div class="topbar-actions">
+      <button id="trash-btn" class="btn ghost" title="Deleted liveries">Trash <span id="trash-count" class="pill hidden">0</span></button>
+      <button id="rescan-btn" class="btn ghost" title="Rescan the X-Plane folder">Rescan</button>
+      <button id="settings-btn" class="btn ghost" title="Change X-Plane folder">⚙</button>
+    </div>
+  </header>
+
+  <div class="body">
+    <aside class="sidebar">
+      <div class="filter-row" id="status-filters">
+        <button class="chip active" data-status="all">All</button>
+        <button class="chip" data-status="enabled">Enabled</button>
+        <button class="chip" data-status="disabled">Disabled</button>
+        <button class="chip warn" data-status="issues">Issues</button>
+      </div>
+      <div class="sidebar-head">
+        <span>Aircraft</span>
+        <label class="mini-toggle"><input type="checkbox" id="hide-empty" checked> with liveries</label>
+      </div>
+      <nav id="aircraft-list" class="aircraft-list"></nav>
+      <footer class="sidebar-foot" id="install-info"></footer>
+    </aside>
+
+    <main class="content">
+      <div class="content-bar">
+        <div id="result-count" class="muted"></div>
+        <div class="content-bar-actions">
+          <select id="sort" class="select" title="Sort liveries">
+            <option value="name">Name</option>
+            <option value="size">Largest first</option>
+            <option value="modified">Newest first</option>
+            <option value="aircraft">Aircraft</option>
+          </select>
+          <div class="viewtoggle">
+            <button class="chip active" data-view="grid" title="Grid">▦</button>
+            <button class="chip" data-view="list" title="List">☰</button>
+          </div>
+        </div>
+      </div>
+      <div id="results" class="grid"></div>
+    </main>
+  </div>
+</div>
+
+<!-- ============================ DETAIL DRAWER ============================ -->
+<aside id="drawer" class="drawer hidden" aria-hidden="true"></aside>
+<div id="scrim" class="scrim hidden"></div>
+
+<!-- ============================ TRASH MODAL ============================ -->
+<div id="trash-modal" class="modal hidden">
+  <div class="modal-card">
+    <header><h2>Trash</h2><button class="btn ghost" data-close>✕</button></header>
+    <div id="trash-list" class="trash-list"></div>
+    <footer>
+      <span class="muted">Deleted liveries are kept inside your X-Plane folder until you purge them.</span>
+      <button id="purge-btn" class="btn danger">Purge all</button>
+    </footer>
+  </div>
+</div>
+
+<div id="toasts" class="toasts"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "liverymanager"
+version = "0.1.0"
+description = "Browse and manage the liveries of your X-Plane 12 aircraft."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Fabian Wuethrich" }]
+keywords = ["x-plane", "xplane12", "liveries", "flight-simulator"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: End Users/Desktop",
+  "Programming Language :: Python :: 3",
+  "Topic :: Games/Entertainment :: Simulation",
+]
+
+# The app runs on the standard library alone. Pillow only adds thumbnails for
+# formats a browser cannot display (.dds) and downscales huge textures.
+dependencies = []
+
+[project.optional-dependencies]
+thumbnails = ["Pillow>=10.0"]
+
+[project.scripts]
+liverymanager = "liverymanager.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/fabianwuethrich/LiveryManager"
+
+[tool.setuptools.packages.find]
+include = ["liverymanager*"]
+
+[tool.setuptools.package-data]
+"liverymanager.web" = ["static/*"]
