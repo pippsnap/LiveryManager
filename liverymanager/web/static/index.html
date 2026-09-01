@@ -5,105 +5,145 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>LiveryManager</title>
 <link rel="stylesheet" href="/static/style.css">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='26' font-size='26'>&#9992;</text></svg>">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232ad4f0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M10.2 9 3 6.4V4.6l9.3 1.9 4-3.4a1.6 1.6 0 0 1 2.3 2.3l-3.4 4 1.9 9.3h-1.8L12.7 12l-3 1.5-.4 3.2-1.4.6-1-3.4-3.4-1 .6-1.4 3.2-.4z'/></svg>">
 </head>
 <body>
 
-<div id="boot" class="boot">Loading your library…</div>
+<!-- Icon sprite: referenced with <use>, so no emoji and no network requests. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="i-plane"><path d="M10.2 9 3 6.4V4.6l9.3 1.9 4-3.4a1.6 1.6 0 0 1 2.3 2.3l-3.4 4 1.9 9.3h-1.8L12.7 12l-3 1.5-.4 3.2-1.4.6-1-3.4-3.4-1 .6-1.4 3.2-.4z"/></g>
+    <g id="i-search"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/></g>
+    <g id="i-trash"><path d="M4 6.5h16M9.5 6.5V4.2h5v2.3M6.2 6.5l.9 13.3h9.8l.9-13.3M10 10.5v5.6M14 10.5v5.6"/></g>
+    <g id="i-refresh"><path d="M20 5.5v5h-5"/><path d="M19.4 10.4A7.6 7.6 0 1 0 20 14.6"/></g>
+    <g id="i-settings"><circle cx="12" cy="12" r="3"/><path d="M19.4 14.4a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-2.7 1.1v.2a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-2.8-1.1l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0-1.1-2.7h-.2a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.1-2.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1A1.6 1.6 0 0 0 10 3.5v-.2a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 2.7 1.1l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></g>
+    <g id="i-grid"><rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/></g>
+    <g id="i-list"><path d="M8 6h12M8 12h12M8 18h12M3.6 6h.01M3.6 12h.01M3.6 18h.01"/></g>
+    <g id="i-close"><path d="M6 6l12 12M18 6L6 18"/></g>
+    <g id="i-folder"><path d="M3.5 6.6a1.6 1.6 0 0 1 1.6-1.6h3.7l2 2.4h7.6a1.6 1.6 0 0 1 1.6 1.6v8.4a1.6 1.6 0 0 1-1.6 1.6H5.1a1.6 1.6 0 0 1-1.6-1.6z"/></g>
+    <g id="i-power"><path d="M12 3.5v8.2"/><path d="M17.6 6.6a7.6 7.6 0 1 1-11.2 0"/></g>
+    <g id="i-tag"><path d="M3.8 11.4V4.4a.6.6 0 0 1 .6-.6h7l9 9a1.4 1.4 0 0 1 0 2l-7 7a1.4 1.4 0 0 1-2 0z"/><circle cx="7.9" cy="7.9" r="1.1"/></g>
+    <g id="i-alert"><path d="M12 4.2 2.6 20h18.8z"/><path d="M12 10v4.2M12 17.4h.01"/></g>
+    <g id="i-restore"><path d="M4 5.5v5h5"/><path d="M4.6 10.4A7.6 7.6 0 1 1 4 14.6"/></g>
+  </defs>
+</svg>
+
+<div id="boot" class="boot">Initialising…</div>
 
 <!-- ============================ SETUP ============================ -->
 <section id="setup" class="setup hidden">
   <div class="setup-card">
     <div class="setup-head">
-      <div class="logo">✈</div>
+      <div class="logo big"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plane"/></svg></div>
       <div>
-        <h1>LiveryManager</h1>
-        <p class="muted">Point this at your X-Plane 12 folder to get started.</p>
+        <h1>Livery<b>Manager</b></h1>
+        <p>Point this at your X-Plane 12 folder to begin.</p>
       </div>
     </div>
 
-    <div id="detected-block" class="hidden">
-      <h2>Installations found</h2>
-      <div id="detected-list" class="detected-list"></div>
-      <div class="divider"><span>or enter it yourself</span></div>
-    </div>
-
-    <label class="field">
-      <span>X-Plane 12 folder</span>
-      <div class="field-row">
-        <input id="path-input" type="text" spellcheck="false"
-               placeholder="/path/to/X-Plane 12" autocomplete="off">
-        <button id="check-btn" class="btn">Check</button>
+    <div class="setup-inner">
+      <div id="detected-block" class="hidden">
+        <h2>Installations detected</h2>
+        <div id="detected-list" class="detected-list"></div>
+        <div class="divider"><span>or enter it manually</span></div>
       </div>
-    </label>
 
-    <div id="validation" class="validation hidden"></div>
+      <label class="field">
+        <span class="label">X-Plane 12 folder</span>
+        <div class="field-row">
+          <input id="path-input" type="text" spellcheck="false"
+                 placeholder="/path/to/X-Plane 12" autocomplete="off">
+          <button id="check-btn" class="btn">Verify</button>
+        </div>
+      </label>
 
-    <div class="setup-actions">
-      <button id="save-btn" class="btn primary" disabled>Use this folder</button>
-      <button id="redetect-btn" class="btn ghost">Search again</button>
+      <div id="validation" class="validation hidden"></div>
+
+      <div class="setup-actions">
+        <button id="save-btn" class="btn primary" disabled>Use this folder</button>
+        <button id="redetect-btn" class="btn ghost">
+          <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>Search again
+        </button>
+      </div>
+
+      <p class="hint">
+        LiveryManager reads <code>&lt;X-Plane 12&gt;/Aircraft</code> and finds every
+        <code>liveries</code> folder. Nothing is changed until you ask for it.
+      </p>
     </div>
-
-    <p class="hint">
-      LiveryManager reads <code>&lt;X-Plane 12&gt;/Aircraft</code> and finds every
-      <code>liveries</code> folder. Nothing is changed until you ask for it.
-    </p>
   </div>
 </section>
 
 <!-- ============================ APP ============================ -->
 <div id="app" class="app hidden">
   <header class="topbar">
-    <div class="brand"><span class="logo small">✈</span> LiveryManager</div>
+    <div class="brand">
+      <span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><use href="#i-plane"/></svg></span>
+      <span class="name">Livery<b>Manager</b></span>
+    </div>
 
     <div class="search-wrap">
-      <input id="search" type="search" placeholder="Search liveries, airlines, tags…  ( / )" autocomplete="off">
+      <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-search"/></svg>
+      <input id="search" type="search" placeholder="Search liveries, aircraft, authors, tags" autocomplete="off">
+      <kbd>/</kbd>
     </div>
 
     <div class="stats" id="stats"></div>
 
     <div class="topbar-actions">
-      <button id="trash-btn" class="btn ghost" title="Deleted liveries">Trash <span id="trash-count" class="pill hidden">0</span></button>
-      <button id="rescan-btn" class="btn ghost" title="Rescan the X-Plane folder">Rescan</button>
-      <button id="settings-btn" class="btn ghost" title="Change X-Plane folder">⚙</button>
+      <button id="trash-btn" class="btn ghost" title="Deleted liveries">
+        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-trash"/></svg>
+        <span id="trash-count" class="pill hidden">0</span>
+      </button>
+      <button id="rescan-btn" class="btn ghost" title="Rescan the X-Plane folder">
+        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>Rescan
+      </button>
+      <button id="settings-btn" class="btn ghost icon" title="Change X-Plane folder">
+        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-settings"/></svg>
+      </button>
     </div>
   </header>
 
   <div class="body">
     <aside class="sidebar">
-      <div class="filter-row" id="status-filters">
-        <button class="chip active" data-status="all">All</button>
-        <button class="chip" data-status="enabled">Enabled</button>
-        <button class="chip" data-status="disabled">Disabled</button>
-        <button class="chip warn" data-status="issues">Issues</button>
-      </div>
       <div class="sidebar-head">
-        <span>Aircraft</span>
+        <span>Fleet</span>
         <label class="mini-toggle"><input type="checkbox" id="hide-empty" checked> with liveries</label>
       </div>
       <nav id="aircraft-list" class="aircraft-list"></nav>
-      <footer class="sidebar-foot" id="install-info"></footer>
     </aside>
 
     <main class="content">
       <div class="content-bar">
-        <div id="result-count" class="muted"></div>
+        <div class="segment" id="status-filters">
+          <button class="chip active" data-status="all">All</button>
+          <button class="chip" data-status="enabled">Active</button>
+          <button class="chip" data-status="disabled">Stowed</button>
+          <button class="chip warn" data-status="issues">Caution</button>
+        </div>
         <div class="content-bar-actions">
+          <div id="result-count" class="readout"></div>
           <select id="sort" class="select" title="Sort liveries">
             <option value="name">Name</option>
             <option value="size">Largest first</option>
             <option value="modified">Newest first</option>
             <option value="aircraft">Aircraft</option>
           </select>
-          <div class="viewtoggle">
-            <button class="chip active" data-view="grid" title="Grid">▦</button>
-            <button class="chip" data-view="list" title="List">☰</button>
+          <div class="segment viewtoggle">
+            <button class="chip active" data-view="grid" title="Grid view">
+              <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-grid"/></svg>
+            </button>
+            <button class="chip" data-view="list" title="List view">
+              <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-list"/></svg>
+            </button>
           </div>
         </div>
       </div>
       <div id="results" class="grid"></div>
     </main>
   </div>
+
+  <footer class="statusbar" id="statusbar"></footer>
 </div>
 
 <!-- ============================ DETAIL DRAWER ============================ -->
@@ -113,10 +153,13 @@
 <!-- ============================ TRASH MODAL ============================ -->
 <div id="trash-modal" class="modal hidden">
   <div class="modal-card">
-    <header><h2>Trash</h2><button class="btn ghost" data-close>✕</button></header>
+    <header>
+      <h2><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-trash"/></svg>Trash</h2>
+      <button class="btn ghost icon" data-close><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-close"/></svg></button>
+    </header>
     <div id="trash-list" class="trash-list"></div>
     <footer>
-      <span class="muted">Deleted liveries are kept inside your X-Plane folder until you purge them.</span>
+      <span>Deleted liveries stay inside your X-Plane folder until purged.</span>
       <button id="purge-btn" class="btn danger">Purge all</button>
     </footer>
   </div>

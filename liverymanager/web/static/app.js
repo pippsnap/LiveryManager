@@ -31,17 +31,22 @@ async function api(path, { method = "GET", body } = {}) {
   return data;
 }
 
+/* Icons come from the sprite in index.html, so nothing here fetches an asset. */
+const icon = (name, cls = "ic sm") =>
+  `<svg class="${cls}" viewBox="0 0 24 24"><use href="#i-${name}"/></svg>`;
+
 function toast(message, kind = "") {
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
-  el.textContent = message;
+  el.innerHTML = `<span class="led ${kind === "bad" ? "bad" : ""}"></span><span></span>`;
+  el.lastChild.textContent = message;
   $("#toasts").append(el);
   setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity .3s"; }, 3200);
   setTimeout(() => el.remove(), 3600);
 }
 
-const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleDateString(undefined,
-  { year: "numeric", month: "short", day: "numeric" }) : "—";
+const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-GB",
+  { year: "2-digit", month: "short", day: "2-digit" }).toUpperCase().replace(/\./g, "") : "—";
 
 /* ---------------------------------------------------------------- boot */
 
@@ -90,7 +95,7 @@ function renderSetup(detected) {
     block.classList.remove("hidden");
     list.innerHTML = detected.map((d) => `
       <button class="detected" data-path="${esc(d.path)}">
-        <span style="font-size:20px">📁</span>
+        ${icon("folder", "ic lg")}
         <span>
           <div class="path">${esc(d.path)}</div>
           <div class="ver">${d.version ? "X-Plane " + esc(d.version) : "X-Plane 12 installation"}</div>
@@ -190,6 +195,7 @@ function visibleLiveries() {
 
 function renderAll() {
   renderStats();
+  renderFilterCounts();
   renderSidebar();
   renderResults();
 }
@@ -200,36 +206,87 @@ function renderStats() {
     <div class="stat"><b>${s.liveries}</b><span>liveries</span></div>
     <div class="stat"><b>${s.aircraft_with_liveries}</b><span>aircraft</span></div>
     <div class="stat"><b>${esc(s.size_human)}</b><span>on disk</span></div>
-    ${s.disabled ? `<div class="stat"><b>${s.disabled}</b><span>disabled</span></div>` : ""}
-    ${s.issues ? `<div class="stat"><b style="color:var(--warn)">${s.issues}</b><span>issues</span></div>` : ""}`;
+    ${s.disabled ? `<div class="stat opt"><b>${s.disabled}</b><span>stowed</span></div>` : ""}
+    ${s.issues ? `<div class="stat alert"><b>${s.issues}</b><span>caution</span></div>` : ""}`;
 
-  $("#install-info").innerHTML = `
-    <div class="p">${esc(state.library.xplane_path)}</div>
-    ${state.library.version ? `<div>X-Plane ${esc(state.library.version)}</div>` : ""}
-    <div>scanned in ${state.library.scan_seconds}s</div>`;
+  // The status bar carries the install facts that used to crowd the sidebar.
+  $("#statusbar").innerHTML = `
+    <div class="seg"><span class="led"></span>Connected</div>
+    <div class="seg">Path <span class="v path">${esc(state.library.xplane_path)}</span></div>
+    ${state.library.version ? `<div class="seg">Sim <span class="v">${esc(state.library.version)}</span></div>` : ""}
+    <div class="seg right">Scan <span class="v">${state.library.scan_seconds}s</span></div>`;
+}
+
+/* Caution counts on the filter switch, so a problem is visible without clicking. */
+function renderFilterCounts() {
+  const rows = allLiveries();
+  const counts = {
+    all: rows.length,
+    enabled: rows.filter((lv) => lv.enabled).length,
+    disabled: rows.filter((lv) => !lv.enabled).length,
+    issues: rows.filter((lv) => lv.issues.length).length,
+  };
+  $$("#status-filters .chip").forEach((chip) => {
+    const n = counts[chip.dataset.status];
+    let ct = chip.querySelector(".ct");
+    if (!ct) { ct = document.createElement("span"); ct.className = "ct"; chip.append(ct); }
+    ct.textContent = n;
+  });
+}
+
+/* "Hi Def" / "Std Def" / "XP11" name a rendering variant, not an aircraft.
+   All of them live in one folder and share one liveries/ directory, so the
+   suffix would imply a split this app cannot show and the sim does not have. */
+const VARIANT_SUFFIX = /[\s(\[-]*\b(hi[\s-]?def|std[\s-]?def|high[\s-]?def(inition)?|standard[\s-]?def(inition)?|xp1[012])\b[\s)\]]*$/i;
+
+function stripVariant(name) {
+  let out = String(name ?? "");
+  // Repeat: "ToLiSs A319 XP11 Hi Def" carries two of them.
+  for (let i = 0; i < 3; i++) {
+    const next = out.replace(VARIANT_SUFFIX, "").trim();
+    if (next === out || !next) break;
+    out = next;
+  }
+  return out || String(name ?? "");
+}
+
+/* The group heading already names the maker, and payware is usually named
+   after its developer, so both are dropped from the row to leave the model. */
+function shortAircraftName(ac) {
+  let name = stripVariant(ac.name);
+  for (const brand of [ac.developer, ac.manufacturer]) {
+    if (!brand) continue;
+    const pattern = brand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['\u2019]/g, "['\u2019]");
+    name = name.replace(new RegExp(`^\\s*${pattern}\\s*`, "i"), "");
+  }
+  return name.trim() || ac.name;
 }
 
 function renderSidebar() {
   const groups = new Map();
   for (const ac of state.library.aircraft) {
     if (state.hideEmpty && !ac.livery_count) continue;
-    const key = ac.publisher || "Other";
+    const key = ac.manufacturer || "Other";
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(ac);
   }
 
   const total = state.library.stats.liveries;
-  let html = `<button class="ac-item ${state.filters.aircraft ? "" : "active"}" data-ac="">
+  let html = `<button class="ac-item all ${state.filters.aircraft ? "" : "active"}" data-ac="">
       <span class="nm">All aircraft</span><span class="ct">${total}</span></button>`;
 
-  for (const [publisher, list] of groups) {
-    html += `<div class="ac-group"><h3>${esc(publisher)}</h3>` + list.map((ac) => {
+  for (const [manufacturer, list] of groups) {
+    const groupLiveries = list.reduce((sum, ac) => sum + ac.livery_count, 0);
+    html += `<div class="ac-group"><h3>${esc(manufacturer)}<span>${groupLiveries}</span></h3>` + list.map((ac) => {
       const issues = ac.liveries.some((lv) => lv.issues.length);
       const counts = ac.disabled_count ? `${ac.enabled_count}+${ac.disabled_count}` : `${ac.enabled_count}`;
       return `<button class="ac-item ${state.filters.aircraft === ac.id ? "active" : ""}"
                 data-ac="${ac.id}" title="${esc(ac.name)} — ${esc(ac.size_human)}">
-        ${issues ? '<span class="dot"></span>' : ""}
-        <span class="nm">${esc(ac.name)}</span>
+        ${issues ? '<span class="led warn"></span>' : ""}
+        <span class="nm">
+          <span class="t">${esc(shortAircraftName(ac))}</span>
+          ${ac.developer ? `<span class="dev">${esc(ac.developer)}</span>` : ""}
+        </span>
         <span class="ct">${counts}</span>
       </button>`;
     }).join("") + `</div>`;
@@ -244,20 +301,23 @@ function renderSidebar() {
 
 function cardHTML(lv) {
   const badges = [
-    lv.enabled ? "" : '<span class="badge off">disabled</span>',
+    lv.enabled ? "" : '<span class="badge off">stowed</span>',
     lv.issues.length ? `<span class="badge issue">${lv.issues.length} issue${lv.issues.length > 1 ? "s" : ""}</span>` : "",
     lv.tags.slice(0, 1).map((t) => `<span class="badge">${esc(t)}</span>`).join(""),
   ].join("");
   const thumb = lv.has_preview
     ? `<img loading="lazy" src="/api/thumb/${lv.id}?t=${encodeURIComponent(TOKEN)}" alt="">`
-    : "✈";
-  return `<article class="card ${lv.enabled ? "" : "disabled"}" data-id="${lv.id}">
+    : icon("plane", "ph");
+  const led = lv.issues.length ? "warn" : (lv.enabled ? "" : "off");
+  return `<article class="card ${lv.enabled ? "" : "disabled"}" data-id="${lv.id}"
+           title="${esc(lv.name)}">
     <div class="thumb">${thumb}<div class="badges">${badges}</div></div>
+    <span class="led ${led} card-led"></span>
     <div class="card-body">
       <div class="card-title">${esc(lv.name)}</div>
-      <div class="card-ac">${esc(lv.aircraft_name)}</div>
-      <div class="card-meta"><span>${esc(lv.size_human)}</span><span>${fmtDate(lv.modified)}</span></div>
+      <div class="card-ac">${esc(stripVariant(lv.aircraft_name))}</div>
     </div>
+    <div class="card-meta"><span>${esc(lv.size_human)}</span><span>${fmtDate(lv.modified)}</span></div>
   </article>`;
 }
 
@@ -267,8 +327,8 @@ function renderResults() {
   box.className = state.view === "list" ? "grid list" : "grid";
 
   if (!rows.length) {
-    box.innerHTML = `<div class="empty"><div style="font-size:34px">✈</div>
-      <div>No liveries match these filters.</div></div>`;
+    box.innerHTML = `<div class="empty">${icon("plane", "")}
+      <div class="t">No liveries match these filters</div></div>`;
   } else {
     box.innerHTML = rows.map(cardHTML).join("");
     box.querySelectorAll(".card").forEach((card) => {
@@ -279,7 +339,8 @@ function renderResults() {
   const totalSize = rows.reduce((sum, lv) => sum + lv.size_bytes, 0);
   const mb = totalSize / 1024 / 1024;
   const size = mb > 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(0)} MB`;
-  $("#result-count").textContent = `${rows.length} liveries · ${size}`;
+  $("#result-count").innerHTML =
+    `<b>${rows.length}</b> shown <span class="sep">/</span> <b>${esc(size)}</b>`;
 }
 
 /* ---------------------------------------------------------------- drawer */
@@ -295,42 +356,55 @@ function openDrawer(id) {
 
   const hero = lv.has_preview
     ? `<img class="hero" src="/api/thumb/${lv.id}?t=${encodeURIComponent(TOKEN)}" alt="">`
-    : `<div class="hero" style="display:grid;place-items:center;font-size:44px;color:var(--text-faint)">✈</div>`;
+    : `<div class="hero ph">${icon("plane", "")}</div>`;
 
   $("#drawer").innerHTML = `
     <div class="drawer-head">
       ${hero}
-      <button class="btn ghost close" data-close>✕</button>
+      <button class="btn ghost icon close" data-close>${icon("close")}</button>
+      <div class="titles">
+        <h2>${esc(lv.name)}</h2>
+        <div class="sub">${esc(stripVariant(lv.aircraft_name))}</div>
+      </div>
     </div>
     <div class="drawer-body">
-      <div>
-        <h2>${esc(lv.name)}</h2>
-        <div class="muted" style="margin-top:4px">${esc(lv.aircraft_name)}</div>
+      <div class="drawer-section">
+        <div class="status-strip ${lv.enabled ? "" : "off"}">
+          <span class="led ${lv.enabled ? "" : "off"}"></span>
+          ${lv.enabled ? "Active — visible in X-Plane" : "Stowed — hidden from X-Plane"}
+        </div>
       </div>
 
-      ${lv.issues.length ? `<div class="issue-box"><b>Needs attention</b>
-        <ul>${lv.issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div>` : ""}
+      ${lv.issues.length ? `<div class="drawer-section"><div class="issue-box">
+        <b>${icon("alert")}Needs attention</b>
+        <ul>${lv.issues.map((i) => `<li>${esc(i)}</li>`).join("")}</ul></div></div>` : ""}
 
-      <div class="actions">
-        <button class="btn ${lv.enabled ? "" : "primary"}" data-act="${lv.enabled ? "disable" : "enable"}">
-          ${lv.enabled ? "Disable" : "Enable"}
-        </button>
-        <button class="btn" data-act="rename">Rename</button>
-        <button class="btn" data-act="reveal">Open folder</button>
-        <button class="btn danger" data-act="delete">Delete</button>
+      <div class="drawer-section">
+        <h3>Actions</h3>
+        <div class="actions">
+          <button class="btn ${lv.enabled ? "" : "primary"}" data-act="${lv.enabled ? "disable" : "enable"}">
+            ${icon("power")}${lv.enabled ? "Disable" : "Enable"}
+          </button>
+          <button class="btn" data-act="rename">${icon("tag")}Rename</button>
+          <button class="btn" data-act="reveal">${icon("folder")}Open folder</button>
+          <button class="btn danger" data-act="delete">${icon("trash")}Delete</button>
+        </div>
       </div>
 
-      <dl class="kv">
-        <dt>Status</dt><dd>${lv.enabled ? "Visible in X-Plane" : "Hidden from X-Plane"}</dd>
-        <dt>Size</dt><dd>${esc(lv.size_human)}</dd>
-        <dt>Files</dt><dd>${lv.file_count} (${lv.texture_count} textures${lv.has_objects ? ", with objects/" : ""})</dd>
-        <dt>Modified</dt><dd>${fmtDate(lv.modified)}</dd>
-        ${lv.author ? `<dt>Author</dt><dd>${esc(lv.author)}</dd>` : ""}
-        ${lv.notes.length ? `<dt>Docs</dt><dd>${lv.notes.map(esc).join(", ")}</dd>` : ""}
-        <dt>Folder</dt><dd class="path">${esc(lv.path)}</dd>
-      </dl>
+      <div class="drawer-section">
+        <h3>Details</h3>
+        <dl class="kv">
+          <dt>Size</dt><dd>${esc(lv.size_human)}</dd>
+          <dt>Files</dt><dd>${lv.file_count} (${lv.texture_count} textures${lv.has_objects ? ", with objects/" : ""})</dd>
+          <dt>Modified</dt><dd>${fmtDate(lv.modified)}</dd>
+          ${lv.author ? `<dt>Author</dt><dd>${esc(lv.author)}</dd>` : ""}
+          ${lv.notes.length ? `<dt>Docs</dt><dd>${lv.notes.map(esc).join(", ")}</dd>` : ""}
+          <dt>Folder</dt><dd class="path">${esc(lv.path)}</dd>
+        </dl>
+      </div>
 
-      ${lv.tags.length ? `<div class="tagrow">${lv.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>` : ""}
+      ${lv.tags.length ? `<div class="drawer-section"><h3>Tags</h3>
+        <div class="tagrow">${lv.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div></div>` : ""}
     </div>`;
 
   $("#drawer").classList.remove("hidden");
@@ -359,7 +433,7 @@ async function runAction(lv, action, button) {
     return;
   }
 
-  const label = button.textContent;
+  const label = button.innerHTML;
   button.disabled = true;
   button.textContent = "Working…";
   try {
@@ -372,7 +446,7 @@ async function runAction(lv, action, button) {
     toast(data.result.message, "good");
     if (action === "reveal") {
       button.disabled = false;
-      button.textContent = label;
+      button.innerHTML = label;
       return;
     }
     // The folder moved, so the old id is gone: reopen by name or close.
@@ -381,7 +455,7 @@ async function runAction(lv, action, button) {
   } catch (err) {
     toast(err.message, "bad");
     button.disabled = false;
-    button.textContent = label;
+    button.innerHTML = label;
   }
 }
 
@@ -402,9 +476,10 @@ async function openTrash() {
     ? trash.map((t) => `<div class="trash-item">
         <div class="nm"><div>${esc(t.name)}</div>
           <div class="sub">${esc(t.aircraft)} · deleted ${fmtDate(t.deleted_at)}</div></div>
-        <button class="btn small" data-restore="${esc(t.id)}">Restore</button>
+        <button class="btn small" data-restore="${esc(t.id)}">${icon("restore")}Restore</button>
       </div>`).join("")
-    : `<p class="muted" style="padding:20px 0">Nothing has been deleted.</p>`;
+    : `<div class="empty" style="min-height:150px">${icon("trash", "")}
+        <div class="t">Nothing has been deleted</div></div>`;
 
   $("#trash-list").querySelectorAll("[data-restore]").forEach((btn) => {
     btn.onclick = async () => {
@@ -452,16 +527,18 @@ function wireApp() {
   $("#sort").onchange = (e) => { state.filters.sort = e.target.value; renderResults(); };
   $("#hide-empty").onchange = (e) => { state.hideEmpty = e.target.checked; renderSidebar(); };
 
-  $("#rescan-btn").onclick = async (e) => {
-    e.target.disabled = true;
-    e.target.textContent = "Scanning…";
+  $("#rescan-btn").onclick = async () => {
+    const btn = $("#rescan-btn");
+    const label = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = "Scanning…";
     try {
       await loadLibrary(true);
       renderAll();
       toast(`Rescanned: ${state.library.stats.liveries} liveries in ${state.library.scan_seconds}s.`, "good");
     } catch (err) { toast(err.message, "bad"); }
-    e.target.disabled = false;
-    e.target.textContent = "Rescan";
+    btn.disabled = false;
+    btn.innerHTML = label;
   };
 
   $("#settings-btn").onclick = async () => {
