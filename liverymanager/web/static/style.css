@@ -723,3 +723,151 @@ input:focus, .select:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px va
   .stats { display: none; }
   .search-wrap kbd { display: none; }
 }
+
+/* ============================ GET LIVERIES ============================
+   The download panel. Same instrument language as the rest: flat surfaces,
+   one accent for "matched", amber for "needs a decision from you". */
+
+.modal-card.wide { width: min(1080px, 100%); max-height: 88vh; }
+.modal-card.dropping { border-color: var(--cyan); box-shadow: 0 0 0 3px var(--cyan-glow), var(--shadow); }
+.modal-card > header .readout { margin-left: auto; }
+
+.pill.new { background: var(--cyan-deep); color: #9fe9fa; border-color: #1d5568; }
+
+/* --- intake: paste a link or drop a file --- */
+
+.dl-intake { padding: 14px 18px; border-bottom: 1px solid var(--line); background: var(--panel-2); }
+.dl-intake .field-row { display: flex; gap: 8px; }
+.dl-intake input[type="text"] { flex: 1; }
+.dl-intake .hint { margin: 8px 0 0; font-size: 11px; color: var(--text-3); line-height: 1.5; }
+.dl-intake.busy { opacity: .55; pointer-events: none; }
+
+/* --- staged: unpacked, waiting for you to confirm the aircraft --- */
+
+.dl-staged { border-bottom: 1px solid var(--line); background: #10161d; }
+.dl-staged.hidden { display: none; }
+
+.staged-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--line-soft);
+  border-left: 2px solid var(--amber);
+}
+.staged-row:last-child { border-bottom: 0; }
+.staged-icon { color: var(--amber); display: flex; }
+.staged-main { flex: 1; min-width: 0; }
+.staged-name { font-weight: 600; font-size: 13px; }
+.staged-sub { font-family: var(--mono); font-size: 10.5px; color: var(--text-3); margin-top: 2px; }
+.staged-notes { font-size: 10.5px; color: var(--amber); margin-top: 3px; }
+.staged-aircraft { max-width: 230px; }
+
+/* --- catalogue browser --- */
+
+.dl-bar { border-bottom: 1px solid var(--line); }
+.search-wrap.small { max-width: 300px; }
+.search-wrap.small input { height: 30px; }
+
+.dl-list {
+  overflow-y: auto; padding: 14px 18px 18px;
+  display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+}
+
+.dl-card {
+  display: flex; gap: 11px;
+  background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: var(--r); padding: 9px;
+}
+.dl-card:hover { border-color: var(--line-bright); background: var(--panel-3); }
+
+.dl-thumb { position: relative; width: 92px; height: 62px; flex: none; border-radius: 2px; overflow: hidden; background: var(--panel-4); }
+.dl-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dl-thumb .noimg { display: grid; place-items: center; height: 100%; color: var(--text-3); }
+.dl-thumb .tag.new {
+  position: absolute; top: 3px; left: 3px;
+  background: var(--cyan); color: #04222b;
+  font-size: 8.5px; font-weight: 700; letter-spacing: .1em;
+  padding: 1px 4px; border-radius: 2px; border: 0;
+}
+
+.dl-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.dl-title {
+  font-size: 12.5px; font-weight: 600; line-height: 1.3;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.dl-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dl-meta .tag {
+  font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-2); border: 1px solid var(--line-bright);
+  border-radius: 2px; padding: 1px 5px;
+}
+.dl-meta .fit { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; }
+.dl-meta .fit.ok { color: var(--green); }
+.dl-meta .fit.none { color: var(--text-3); font-style: italic; }
+.dl-sub { font-family: var(--mono); font-size: 10px; color: var(--text-3); display: flex; gap: 5px; }
+.dl-sub .sep { opacity: .5; }
+
+.dl-actions { display: flex; align-items: flex-start; }
+.dl-actions .btn { text-decoration: none; }
+
+.ic.xs { width: 12px; height: 12px; }
+
+/* --- links lifted out of a saved forum thread --- */
+
+.dl-thread { border-bottom: 1px solid var(--line); background: #0d141c; max-height: 260px; overflow-y: auto; }
+.dl-thread.hidden { display: none; }
+.thread-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 18px; border-bottom: 1px solid var(--line-soft);
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .05em;
+  color: var(--cyan); text-transform: uppercase;
+  position: sticky; top: 0; background: #0d141c; z-index: 1;
+}
+.thread-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px 18px; border-bottom: 1px solid var(--line-soft);
+  border-left: 2px solid var(--cyan-deep);
+}
+.thread-row:last-child { border-bottom: 0; }
+.thread-main { flex: 1; min-width: 0; }
+.thread-name { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-sub { font-family: var(--mono); font-size: 10px; color: var(--text-3); display: flex; gap: 5px; margin-top: 2px; }
+.thread-sub .fit.ok { color: var(--green); }
+.thread-row .btn { text-decoration: none; }
+
+/* The panel is a flex column inside a capped modal, so the fixed sections must
+   refuse to shrink and only the catalogue may take the remaining height. */
+.dl-intake, .dl-thread, .dl-staged, .dl-bar { flex: none; }
+.dl-thread { max-height: min(280px, 32vh); }
+.dl-staged { max-height: min(240px, 28vh); overflow-y: auto; }
+.dl-list { flex: 1; min-height: 0; }
+
+/* --- downloads-folder watcher --- */
+
+.watchbar {
+  display: flex; align-items: center; gap: 12px;
+  margin-top: 10px; padding-top: 9px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11px; color: var(--text-2);
+}
+.watchbar .watch-text { flex: 1; }
+.watchbar code { font-family: var(--mono); font-size: 10.5px; color: var(--text-2); }
+.watchbar .led {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--text-3); box-shadow: none;
+}
+.watchbar .led.on { background: var(--green); box-shadow: 0 0 6px var(--green); }
+.watchbar .mini-toggle { white-space: nowrap; }
+
+/* --- start the simulator --- */
+
+.btn.launch {
+  border-color: #1d5568; color: #9fe9fa;
+  background: linear-gradient(180deg, var(--cyan-deep), #0a2e3a);
+}
+.btn.launch:hover:not(:disabled) { background: #17566b; color: #e2fbff; border-color: var(--cyan); }
+.btn.launch.running {
+  background: transparent; border-color: #1e4a35; color: var(--green);
+  opacity: 1; cursor: default;
+}
+.btn.launch.running svg { opacity: .7; }

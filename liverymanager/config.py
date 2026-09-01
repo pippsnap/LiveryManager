@@ -62,6 +62,15 @@ class Config:
     port: int = 8756
     open_browser: bool = True
     recent_paths: list[str] = field(default_factory=list)
+    #: Watch the browser's download folder and stage liveries that land there.
+    watch_downloads: bool = True
+    #: Empty means "work it out per platform" - see watcher.default_downloads_dir.
+    downloads_dir: str = ""
+    #: Install a watched download without asking, but only when the aircraft is
+    #: known rather than guessed - see LiveryLibrary._certain. On by default
+    #: because the alternative is a click on every download, and an install is
+    #: a move that the trash undoes.
+    auto_install: bool = True
 
     @property
     def configured(self) -> bool:

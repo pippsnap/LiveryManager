@@ -25,6 +25,10 @@
     <g id="i-tag"><path d="M3.8 11.4V4.4a.6.6 0 0 1 .6-.6h7l9 9a1.4 1.4 0 0 1 0 2l-7 7a1.4 1.4 0 0 1-2 0z"/><circle cx="7.9" cy="7.9" r="1.1"/></g>
     <g id="i-alert"><path d="M12 4.2 2.6 20h18.8z"/><path d="M12 10v4.2M12 17.4h.01"/></g>
     <g id="i-restore"><path d="M4 5.5v5h5"/><path d="M4.6 10.4A7.6 7.6 0 1 1 4 14.6"/></g>
+    <g id="i-download"><path d="M12 3.5v11.5"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 17.5v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></g>
+    <g id="i-external"><path d="M13.5 4h6.5v6.5"/><path d="M20 4l-8.5 8.5"/><path d="M18 14.5v4.4a1.6 1.6 0 0 1-1.6 1.6H5.1a1.6 1.6 0 0 1-1.6-1.6V7.6A1.6 1.6 0 0 1 5.1 6h4.4"/></g>
+    <g id="i-play"><path d="M7.5 4.8v14.4l12-7.2z"/></g>
+    <g id="i-box"><path d="M3.6 7.7 12 3.5l8.4 4.2v8.6L12 20.5l-8.4-4.2z"/><path d="M3.6 7.7 12 12l8.4-4.3M12 12v8.5"/></g>
   </defs>
 </svg>
 
@@ -91,6 +95,13 @@
     <div class="stats" id="stats"></div>
 
     <div class="topbar-actions">
+      <button id="launch-btn" class="btn launch hidden" title="Start X-Plane 12">
+        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-play"/></svg>Fly
+      </button>
+      <button id="downloads-btn" class="btn ghost" title="Find and install liveries">
+        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-download"/></svg>Get liveries
+        <span id="new-count" class="pill new hidden">0</span>
+      </button>
       <button id="trash-btn" class="btn ghost" title="Deleted liveries">
         <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-trash"/></svg>
         <span id="trash-count" class="pill hidden">0</span>
@@ -162,6 +173,56 @@
       <span>Deleted liveries stay inside your X-Plane folder until purged.</span>
       <button id="purge-btn" class="btn danger">Purge all</button>
     </footer>
+  </div>
+</div>
+
+<!-- ============================ DOWNLOADS PANEL ============================ -->
+<div id="dl-modal" class="modal hidden">
+  <div class="modal-card wide">
+    <header>
+      <h2><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-download"/></svg>Get liveries</h2>
+      <div id="dl-readout" class="readout"></div>
+      <button id="dl-refresh" class="btn ghost small" title="Check the sources for new listings">
+        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>Check for new
+      </button>
+      <button class="btn ghost icon" data-close><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-close"/></svg></button>
+    </header>
+
+    <!-- Install: a direct link, or the archive you already downloaded. -->
+    <div class="dl-intake" id="dl-intake">
+      <div class="field-row">
+        <input id="dl-url" type="text" spellcheck="false" autocomplete="off"
+               placeholder="Paste a download link, or drop a .zip — or a saved forum thread page — on this panel">
+        <button id="dl-fetch" class="btn primary">Fetch</button>
+        <button id="dl-pick" class="btn">Choose file…</button>
+        <input id="dl-file" type="file" class="hidden" accept=".zip,.rar,.7z,.tar,.gz,.tgz,.html,.htm">
+      </div>
+      <div class="watchbar" id="watchbar"></div>
+      <p class="hint" id="dl-intake-hint">
+        Direct links (Dropbox, Google Drive, MediaFire, a painter's own site) are fetched here.
+        x-plane.org can't be read by this app — open the thread in your browser, save it with
+        Ctrl+S, and drop the .html here to get every livery link in it.
+      </p>
+    </div>
+
+    <div id="dl-thread" class="dl-thread hidden"></div>
+    <div id="dl-staged" class="dl-staged"></div>
+
+    <div class="content-bar dl-bar">
+      <div class="search-wrap small">
+        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-search"/></svg>
+        <input id="dl-search" type="search" placeholder="Search the catalogue" autocomplete="off">
+      </div>
+      <div class="content-bar-actions">
+        <div id="dl-count" class="readout"></div>
+        <div class="segment" id="dl-scope">
+          <button class="chip active" data-owned="1">My fleet</button>
+          <button class="chip" data-owned="0">Everything</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="dl-list" class="dl-list"></div>
   </div>
 </div>
 

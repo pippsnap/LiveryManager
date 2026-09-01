@@ -14,7 +14,11 @@ from pathlib import Path
 
 from . import __version__
 from .actions import ActionError
+from .archive import ArchiveError
+from .catalogue import SOURCES
+from .download import DownloadError
 from .library import LiveryLibrary
+from .staging import StagingError
 from .models import Library, Livery, human_size
 
 _COLOR = sys.stdout.isatty()
@@ -235,6 +239,99 @@ def cmd_delete(args, lib: LiveryLibrary) -> int:
     return 0
 
 
+def cmd_launch(args, lib: LiveryLibrary) -> int:
+    """Start the simulator."""
+    _require_setup(lib)
+    status = lib.xplane_status()
+    if not status["available"]:
+        print(red("No X-Plane executable found in the configured folder."), file=sys.stderr)
+        return 1
+    result = lib.launch_xplane()
+    print(green(result.message))
+    return 0
+
+
+def cmd_browse(args, lib: LiveryLibrary) -> int:
+    """Show what is available to download, newest first."""
+    _require_setup(lib)
+    catalogue = lib.catalogue
+
+    if args.refresh or not catalogue.listings:
+        print(bold(f"Refreshing from {', '.join(s.label for s in SOURCES)}..."))
+        added = lib.refresh_catalogue(
+            full=args.full,
+            limit=args.pages * 17,
+            progress=lambda page, count: print(dim(f"  page {page}: {count} listings"), end="\r", flush=True),
+        )
+        print(green(f"  {len(added)} new listing(s); {len(catalogue.listings)} indexed in total."))
+
+    new_ids = {lst.id for lst in catalogue.new_listings()}
+    rows = lib.browse(query=args.query or "", owned_only=not args.all, limit=args.limit)
+    if not rows:
+        where = "your aircraft" if not args.all else "the catalogue"
+        print(yellow(f"Nothing in {where} matches that. Try --all, or --refresh --full."))
+        return 0
+
+    print()
+    for listing in rows:
+        flag = green(" NEW") if listing.id in new_ids else "   "
+        fits = listing.matches[0]["aircraft_name"] if listing.matches else dim("no aircraft matched")
+        print(f"{flag} {bold(listing.title[:66])}")
+        print(f"     {cyan(listing.aircraft_tag or '-'):<34} {dim('->')} {fits}")
+        print(f"     {listing.size_human:>9}  {dim(listing.author)}  {dim(listing.url)}")
+    print(dim(f"\n{len(rows)} listing(s). Install one with: liverymanager install <url>"))
+    catalogue.mark_seen()
+    return 0
+
+
+def _progress(written: int, total: int | None) -> None:
+    if not _COLOR:
+        return
+    if total:
+        share = written / total
+        bar = "#" * int(share * 30)
+        print(f"\r  [{bar:<30}] {share:6.1%} of {human_size(total)}", end="", flush=True)
+    else:
+        print(f"\r  {human_size(written)} downloaded", end="", flush=True)
+
+
+def cmd_install(args, lib: LiveryLibrary) -> int:
+    """Download or open an archive, then put the liveries in it where they go."""
+    _require_setup(lib)
+    source = args.source
+    is_url = source.startswith("http://") or source.startswith("https://")
+
+    print(bold(f"Fetching {source}") if is_url else bold(f"Opening {source}"))
+    staged = lib.stage_url(source, progress=_progress) if is_url else lib.stage_file(Path(source))
+    if is_url and _COLOR:
+        print()
+    for note in staged.notes:
+        print(dim(f"  {note}"))
+
+    aircraft_id = args.aircraft
+    if aircraft_id is None:
+        if not staged.matches:
+            lib.discard_staged(staged.id)
+            print(red("Could not tell which of your aircraft this is for."), file=sys.stderr)
+            print(dim("Re-run with --aircraft <id>; 'liverymanager aircraft' lists them."), file=sys.stderr)
+            return 1
+        best = staged.matches[0]
+        aircraft_id = best["aircraft_id"]
+        print(f"  Aircraft: {bold(best['aircraft_name'])} {dim('(matched ' + ', '.join(best['matched']) + ')')}")
+        if not args.yes and input("  Install there? [Y/n] ").strip().lower() in {"n", "no"}:
+            lib.discard_staged(staged.id)
+            print("Cancelled.")
+            return 1
+
+    installed = 0
+    for candidate in list(staged.candidates):
+        result = lib.install_staged(staged.id, aircraft_id, candidate_name=candidate.name)
+        print(green(f"  {result.message}") + dim(f"  {human_size(candidate.size_bytes)}, {candidate.texture_count} textures"))
+        installed += 1
+    print(green(f"Installed {installed} livery/liveries."))
+    return 0
+
+
 def cmd_trash(args, lib: LiveryLibrary) -> int:
     _require_setup(lib)
     if args.restore:
@@ -353,6 +450,24 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-y", "--yes", action="store_true", help="skip the confirmation")
     p.set_defaults(func=cmd_delete)
 
+    p = sub.add_parser("launch", aliases=["fly"], help="start X-Plane")
+    p.set_defaults(func=cmd_launch)
+
+    p = sub.add_parser("browse", aliases=["find"], help="find liveries to download")
+    p.add_argument("query", nargs="?", help="filter by airline, aircraft or painter")
+    p.add_argument("--refresh", action="store_true", help="check the sources for new listings first")
+    p.add_argument("--full", action="store_true", help="re-index everything, not just what is new")
+    p.add_argument("--pages", type=int, default=3, help="how many pages to pull when refreshing")
+    p.add_argument("--all", action="store_true", help="include aircraft you do not own")
+    p.add_argument("--limit", type=int, default=40, help="how many listings to show")
+    p.set_defaults(func=cmd_browse)
+
+    p = sub.add_parser("install", help="install a livery from a URL or a downloaded archive")
+    p.add_argument("source", help="a direct download link, or a path to a .zip/.rar/.7z")
+    p.add_argument("--aircraft", help="aircraft id to install into (default: best match)")
+    p.add_argument("-y", "--yes", action="store_true", help="do not ask to confirm the aircraft")
+    p.set_defaults(func=cmd_install)
+
     p = sub.add_parser("trash", help="list, restore or purge deleted liveries")
     p.add_argument("--restore", metavar="ID", help="restore one deleted livery")
     p.add_argument("--purge", action="store_true", help="permanently delete everything in the trash")
@@ -381,7 +496,7 @@ def main(argv: list[str] | None = None) -> int:
     lib = LiveryLibrary()
     try:
         return args.func(args, lib)
-    except ActionError as exc:
+    except (ActionError, ArchiveError, DownloadError, StagingError) as exc:
         print(red(str(exc)), file=sys.stderr)
         return 1
     except KeyboardInterrupt:

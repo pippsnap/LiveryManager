@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import DEFAULT_DISABLED_DIR, trash_dir
-from .models import Livery
+from .models import Aircraft, Livery
 
 #: Characters that are illegal or troublesome in folder names on some platform.
 _ILLEGAL_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -217,6 +217,143 @@ def purge_trash(xplane_root: Path, entry_id: str | None = None) -> ActionResult:
     remaining = [e for e in entries if e not in targets]
     _write_trash_manifest(trash, remaining)
     return ActionResult(True, f"Permanently deleted {len(targets)} livery folder(s).")
+
+
+def install_from_dir(
+    source: Path,
+    aircraft: Aircraft,
+    name: str,
+    xplane_root: Path,
+    enabled: bool = True,
+    disabled_dir_name: str = DEFAULT_DISABLED_DIR,
+) -> ActionResult:
+    """Move an unpacked livery folder into an aircraft.
+
+    `source` must already have been extracted and checked by ``archive.py``;
+    this only does the last step, under the same rules as every other write:
+    a validated name, a destination proven to be inside the aircraft folder,
+    and a refusal rather than an overwrite if the name is taken.
+
+    The move is the last thing that happens, so a failure anywhere earlier
+    leaves the X-Plane folder untouched.
+    """
+    cleaned = validate_name(name)
+    if not source.is_dir():
+        raise ActionError("The unpacked livery folder is missing.")
+
+    aircraft_dir = ensure_inside(aircraft.path, xplane_root / "Aircraft")
+    parent = aircraft_dir / ("liveries" if enabled else disabled_dir_name)
+    destination = ensure_inside(parent / cleaned, xplane_root / "Aircraft")
+
+    # Refuse if the name is taken on either side: installing a livery that is
+    # merely disabled would leave two copies of the same paint in the aircraft.
+    for sibling in (aircraft_dir / "liveries" / cleaned, aircraft_dir / disabled_dir_name / cleaned):
+        if sibling.exists():
+            raise ActionError(
+                f"'{cleaned}' already exists in {aircraft.name}. Rename it, or remove the old one first."
+            )
+
+    _move(source, destination)
+    if not enabled:
+        _write_disabled_readme(parent)
+    return ActionResult(True, f"Installed '{cleaned}' into {aircraft.name}.", destination)
+
+
+#: What to run, most preferred first, per platform. An install shared between
+#: a Linux and a Windows boot holds both binaries, so the platform decides
+#: rather than "whichever exists" - see docs/XPLANE_LIVERIES.md.
+_EXECUTABLES = {
+    "linux": ("X-Plane-x86_64",),
+    "darwin": ("X-Plane.app",),
+    "win32": ("X-Plane.exe",),
+}
+
+
+def find_executable(xplane_root: Path) -> Path | None:
+    """The X-Plane binary for this platform, or None if it is not there."""
+    key = "linux" if sys.platform.startswith("linux") else sys.platform
+    for name in _EXECUTABLES.get(key, ("X-Plane.exe", "X-Plane-x86_64", "X-Plane.app")):
+        candidate = xplane_root / name
+        if candidate.exists():
+            return candidate
+    return None
+
+
+#: X-Plane processes this app started. Checked alongside /proc so the answer
+#: is right on the platforms where /proc cannot be consulted.
+_STARTED: list[subprocess.Popen] = []
+
+
+def is_running(xplane_root: Path) -> bool:
+    """Best effort: is an X-Plane from this install already up?
+
+    Two sources, because neither is enough alone: anything we started
+    ourselves and is still alive, and - on Linux - any process running a
+    binary from inside the install, which catches an X-Plane the user started
+    from their desktop. A False on other platforms means "not started from
+    here", not "definitely not running".
+    """
+    _STARTED[:] = [p for p in _STARTED if p.poll() is None]
+    if _STARTED:
+        return True
+    if not sys.platform.startswith("linux"):
+        return False
+    root = os.path.abspath(xplane_root)
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return False
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            target = os.readlink(f"/proc/{entry}/exe")
+        except OSError:
+            continue  # not ours, or gone already
+        if target.startswith(root + os.sep):
+            return True
+    return False
+
+
+def launch_xplane(xplane_root: Path) -> ActionResult:
+    """Start X-Plane, detached, so it outlives this app.
+
+    This is the one thing the app runs that is not its own code, so the path
+    is proven to be inside the configured install before it is executed - a
+    misconfigured folder must not turn into "run any binary".
+    """
+    executable = find_executable(xplane_root)
+    if executable is None:
+        raise ActionError(
+            f"No X-Plane executable found in {xplane_root}. "
+            "Is the folder still the one you set up?"
+        )
+    ensure_inside(executable, xplane_root)
+
+    if is_running(xplane_root):
+        raise ActionError("X-Plane is already running.")
+
+    try:
+        if sys.platform == "darwin":
+            command = ["open", "-a", str(executable)]
+        else:
+            if not os.access(executable, os.X_OK):
+                raise ActionError(f"{executable.name} is not executable.")
+            command = [str(executable)]
+        # X-Plane resolves its own resources relative to the working directory,
+        # and start_new_session keeps it alive when LiveryManager is closed.
+        process = subprocess.Popen(
+            command,
+            cwd=str(xplane_root),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=(sys.platform != "win32"),
+        )
+    except OSError as exc:
+        raise ActionError(f"Could not start X-Plane: {exc}") from exc
+
+    _STARTED.append(process)
+    return ActionResult(True, f"Starting {executable.name}...", executable)
 
 
 def reveal(path: Path) -> ActionResult:

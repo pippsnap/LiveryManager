@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import shutil
+import tempfile
 import re
 import secrets
 import socket
@@ -24,11 +26,27 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import __version__
 from ..actions import ActionError
+from ..archive import ArchiveError
+from ..download import DownloadError
+from ..staging import StagingError
 from ..library import LiveryLibrary
 from ..preview import HAVE_PILLOW, thumbnail
 
 STATIC_DIR = Path(__file__).parent / "static"
 MAX_BODY_BYTES = 64 * 1024
+#: Uploads bypass the JSON body limit; they are archives, not requests.
+MAX_UPLOAD_BYTES = 2 * 1024**3
+
+
+def _looks_like_html(path: Path) -> bool:
+    """Sniff the content, not the extension - browsers name saved pages freely."""
+    if path.suffix.lower() in {".html", ".htm", ".mhtml"}:
+        return True
+    try:
+        head = path.open("rb").read(1024).lstrip().lower()
+    except OSError:
+        return False
+    return head.startswith((b"<!doctype html", b"<html", b"<?xml"))
 
 
 class Api:
@@ -47,6 +65,7 @@ class Api:
             "recent_paths": config.recent_paths,
             "disabled_dir_name": config.disabled_dir_name,
             "thumbnails": HAVE_PILLOW,
+            "xplane": self.library.xplane_status(),
         }
         if not self.library.configured:
             data["detected"] = [v.to_dict() for v in self.library.detect()]
@@ -89,6 +108,156 @@ class Api:
         else:
             raise ActionError(f"Unknown action '{action}'.")
         return {"result": result.to_dict(), "library": self.library.get().to_dict()}
+
+    # --- finding liveries -----------------------------------------------------
+
+    def catalogue(self, query: dict) -> dict:
+        """Search the local index. Never goes to the network."""
+        catalogue = self.library.catalogue
+        listings = self.library.browse(
+            query=query.get("q", [""])[0],
+            owned_only=query.get("owned", ["1"])[0] not in {"0", "", "false"},
+            limit=int(query.get("limit", ["60"])[0] or 60),
+        )
+        new_ids = {lst.id for lst in catalogue.new_listings()}
+        return {
+            "listings": [{**lst.to_dict(), "is_new": lst.id in new_ids} for lst in listings],
+            "stats": catalogue.stats(),
+        }
+
+    def catalogue_refresh(self, body: dict) -> dict:
+        """Ask the sources what is new. The only route that crawls."""
+        added = self.library.refresh_catalogue(
+            full=bool(body.get("full")), limit=int(body.get("limit") or 200)
+        )
+        self.library.catalogue.mark_seen()
+        return {
+            "added": [lst.to_dict() for lst in added],
+            "stats": self.library.catalogue.stats(),
+        }
+
+    # --- downloading and installing ------------------------------------------
+
+    def staged(self, query: dict) -> dict:
+        """Everything waiting to be installed, plus anything the watcher found.
+
+        The UI polls this, so the events are handed over once and cleared:
+        each download is announced exactly one time.
+        """
+        folder = self.library.downloads_dir()
+        return {
+            "staged": [s.to_dict() for s in self.library.list_staged()],
+            "thread": self.library.thread(),
+            "events": self.library.take_watch_events(),
+            "watching": {
+                "enabled": self.library.config.watch_downloads,
+                "auto_install": self.library.config.auto_install,
+                "folder": str(folder) if folder else "",
+                "active": self.library.watching,
+            },
+        }
+
+    def launch(self, body: dict) -> dict:
+        result = self.library.launch_xplane()
+        return {"result": result.to_dict(), "xplane": self.library.xplane_status()}
+
+    def watch_settings(self, body: dict) -> dict:
+        """Turn watching or auto-install on and off, and remember the choice."""
+        config = self.library.config
+        if "enabled" in body:
+            config.watch_downloads = bool(body["enabled"])
+        if "auto_install" in body:
+            config.auto_install = bool(body["auto_install"])
+        if body.get("folder"):
+            folder = Path(str(body["folder"])).expanduser()
+            if not folder.is_dir():
+                raise ActionError(f"{folder} is not a folder.")
+            config.downloads_dir = str(folder)
+            self.library.stop_watching()
+        config.save()
+        if config.watch_downloads:
+            self.library.start_watching()
+        else:
+            self.library.stop_watching()
+        return self.staged({})
+
+    def intent(self, body: dict) -> dict:
+        """Record which aircraft the user just left to go shopping for."""
+        self.library.set_intent((body.get("aircraft_id") or "").strip() or None)
+        return {"ok": True}
+
+    def download(self, body: dict) -> dict:
+        """Fetch a URL and hold what came back for confirmation.
+
+        Nothing is installed here. The reply describes what the archive turned
+        out to hold and which of the user's aircraft it looks like it is for;
+        the install is a second, explicit request.
+        """
+        url = (body.get("url") or "").strip()
+        if not url:
+            raise ActionError("Paste a download link first.")
+        staged = self.library.stage_url(url)
+        return {"staged": staged.to_dict()}
+
+    def upload(self, filename: str, read_into) -> dict:
+        """Stage an archive the browser handed us.
+
+        The bytes are streamed straight to a scratch file rather than held in
+        memory, and the name the browser supplied is reduced to a bare
+        basename before it is used - it is no more trustworthy than a name
+        from a web server.
+        """
+        from ..download import safe_filename, staging_dir
+
+        folder = Path(tempfile.mkdtemp(prefix="upload-", dir=staging_dir()))
+        path = folder / safe_filename(filename)
+        try:
+            read_into(path)
+            # A saved forum page is a list of liveries, not a livery: parse it
+            # for links instead of trying to unpack it.
+            if _looks_like_html(path):
+                return self.library.import_thread(path)
+            staged = self.library.stage_file(path)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        staged.label = safe_filename(filename)
+        return {"staged": staged.to_dict()}
+
+    def open_archive(self, body: dict) -> dict:
+        """Stage an archive the user already has on disk."""
+        path = (body.get("path") or "").strip()
+        if not path:
+            raise ActionError("Choose an archive first.")
+        staged = self.library.stage_file(path)
+        return {"staged": staged.to_dict()}
+
+    def staged_action(self, staged_id: str, action: str, body: dict) -> dict:
+        if action == "install":
+            aircraft_id = (body.get("aircraft_id") or "").strip()
+            if not aircraft_id:
+                raise ActionError("Pick which aircraft this livery is for.")
+            result = self.library.install_staged(
+                staged_id,
+                aircraft_id,
+                candidate_name=body.get("candidate") or None,
+                name=(body.get("name") or "").strip() or None,
+                enabled=body.get("enabled", True),
+            )
+            return {
+                "result": result.to_dict(),
+                "staged": [s.to_dict() for s in self.library.list_staged()],
+                "library": self.library.get().to_dict(),
+            }
+        if action == "clear-thread":
+            self.library.clear_thread()
+            return {"result": {"ok": True, "message": "Cleared."}, "thread": None}
+        if action == "discard":
+            self.library.discard_staged(staged_id)
+            return {
+                "result": {"ok": True, "message": "Discarded."},
+                "staged": [s.to_dict() for s in self.library.list_staged()],
+            }
+        raise ActionError(f"Unknown action '{action}'.")
 
     def trash_action(self, action: str, body: dict) -> dict:
         if action == "restore":
@@ -143,6 +312,27 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             raise ActionError(f"Malformed request: {exc}") from exc
 
+    def _stream_body(self, destination: Path) -> int:
+        """Copy the request body to a file, refusing anything over the cap."""
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            raise ActionError("That upload was empty.")
+        if length > MAX_UPLOAD_BYTES:
+            raise ActionError(
+                f"That file is over the {MAX_UPLOAD_BYTES // 1024 // 1024} MB limit."
+            )
+        written = 0
+        with destination.open("wb") as handle:
+            while written < length:
+                chunk = self.rfile.read(min(256 * 1024, length - written))
+                if not chunk:
+                    break
+                written += len(chunk)
+                handle.write(chunk)
+        if written != length:
+            raise ActionError("The upload was cut short.")
+        return written
+
     def _authorised(self, query: dict) -> bool:
         supplied = self.headers.get("X-LM-Token") or (query.get("t") or [""])[0]
         return secrets.compare_digest(supplied, self.token)
@@ -172,10 +362,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.api.library_data(query))
             if path == "/api/trash":
                 return self._json(self.api.trash(query))
+            if path == "/api/staged":
+                return self._json(self.api.staged(query))
+            if path == "/api/catalogue":
+                return self._json(self.api.catalogue(query))
             match = re.fullmatch(r"/api/thumb/([0-9a-f]{6,32})", path)
             if match:
                 return self._serve_thumb(match.group(1))
-        except ActionError as exc:
+        except (ActionError, ArchiveError, DownloadError, StagingError) as exc:
             return self._error(str(exc))
         except Exception as exc:  # pragma: no cover - last-resort guard
             return self._error(f"Unexpected error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -192,21 +386,42 @@ class Handler(BaseHTTPRequestHandler):
             return self._error("Invalid or missing session token.", HTTPStatus.FORBIDDEN)
 
         try:
+            # An upload carries an archive, not JSON: it must be streamed to
+            # disk rather than read into memory and parsed.
+            if path == "/api/upload":
+                return self._json(self.api.upload(
+                    self.headers.get("X-LM-Filename") or "upload.zip", self._stream_body
+                ))
             body = self._read_body()
             if path == "/api/setup":
                 return self._json(self.api.setup(body))
             if path == "/api/validate":
                 return self._json(self.api.validate(body))
+            if path == "/api/launch":
+                return self._json(self.api.launch(body))
+            if path == "/api/watch":
+                return self._json(self.api.watch_settings(body))
+            if path == "/api/intent":
+                return self._json(self.api.intent(body))
+            if path == "/api/catalogue/refresh":
+                return self._json(self.api.catalogue_refresh(body))
+            if path == "/api/download":
+                return self._json(self.api.download(body))
+            if path == "/api/open-archive":
+                return self._json(self.api.open_archive(body))
             if path == "/api/quit":
                 self.api.shutdown.set()
                 return self._json({"ok": True})
             match = re.fullmatch(r"/api/livery/([0-9a-f]{6,32})/(\w+)", path)
             if match:
                 return self._json(self.api.livery_action(match.group(1), match.group(2), body))
+            match = re.fullmatch(r"/api/staged/([0-9a-f]{6,32})/(\w+)", path)
+            if match:
+                return self._json(self.api.staged_action(match.group(1), match.group(2), body))
             match = re.fullmatch(r"/api/trash/(\w+)", path)
             if match:
                 return self._json(self.api.trash_action(match.group(1), body))
-        except ActionError as exc:
+        except (ActionError, ArchiveError, DownloadError, StagingError) as exc:
             return self._error(str(exc))
         except Exception as exc:  # pragma: no cover - last-resort guard
             return self._error(f"Unexpected error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -226,7 +441,7 @@ class Handler(BaseHTTPRequestHandler):
     def _serve_thumb(self, livery_id: str) -> None:
         try:
             livery = self.library_ref.livery(livery_id)
-        except ActionError as exc:
+        except (ActionError, ArchiveError, DownloadError, StagingError) as exc:
             return self._error(str(exc), HTTPStatus.NOT_FOUND)
         image = thumbnail(livery)
         if image is None:
@@ -266,6 +481,8 @@ def serve(
     api = Api(library, shutdown)
     handler = partial(Handler, api=api, token=token)
     httpd = ThreadingHTTPServer((host, chosen_port), handler)
+    library.adopt_staged()
+    library.start_watching()
     httpd.daemon_threads = True
 
     url = f"http://{host}:{chosen_port}/?t={token}"

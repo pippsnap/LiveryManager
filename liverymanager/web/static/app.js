@@ -45,6 +45,15 @@ function toast(message, kind = "") {
   setTimeout(() => el.remove(), 3600);
 }
 
+const fmtSize = (bytes) => {
+  let size = Number(bytes) || 0;
+  for (const unit of ["B", "KB", "MB", "GB"]) {
+    if (size < 1024 || unit === "GB") return `${size.toFixed(unit === "B" || size >= 100 ? 0 : 1)} ${unit}`;
+    size /= 1024;
+  }
+  return `${size} B`;
+};
+
 const fmtDate = (ts) => ts ? new Date(ts * 1000).toLocaleDateString("en-GB",
   { year: "2-digit", month: "short", day: "2-digit" }).toUpperCase().replace(/\./g, "") : "—";
 
@@ -78,6 +87,8 @@ async function loadLibrary(refresh = false) {
 }
 
 function showApp() {
+  startPending();
+  renderLaunch();
   $("#setup").classList.add("hidden");
   $("#app").classList.remove("hidden");
   renderAll();
@@ -564,11 +575,11 @@ function wireApp() {
 
   $("#scrim").onclick = closeDrawer;
   $$("[data-close]").forEach((btn) => {
-    btn.onclick = () => $("#trash-modal").classList.add("hidden");
+    btn.onclick = () => btn.closest(".modal").classList.add("hidden");
   });
-  $("#trash-modal").onclick = (e) => {
-    if (e.target.id === "trash-modal") $("#trash-modal").classList.add("hidden");
-  };
+  $$(".modal").forEach((modal) => {
+    modal.onclick = (e) => { if (e.target === modal) modal.classList.add("hidden"); };
+  });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
@@ -577,7 +588,7 @@ function wireApp() {
     }
     if (e.key === "Escape") {
       closeDrawer();
-      $("#trash-modal").classList.add("hidden");
+      $$(".modal").forEach((modal) => modal.classList.add("hidden"));
     }
   });
 }
@@ -585,3 +596,424 @@ function wireApp() {
 wireSetup();
 wireApp();
 boot();
+
+/* ------------------------------------------------------- get liveries
+
+   Two ways in, because the sources differ:
+
+   * a catalogue the app indexes itself (x-plane.to), browsed here and opened
+     in the browser to download - that site gates its own transfers;
+   * anything the user already has: a direct link we can fetch, or the archive
+     they downloaded, dropped straight onto this panel.
+
+   Both end at the same place: a staged pack, matched against the fleet, that
+   is only written into the aircraft folder when Install is pressed.
+*/
+
+const dl = { listings: [], staged: [], thread: null, watching: null, timer: null,
+             owned: "1", query: "", busy: false };
+
+function dlCardHTML(item) {
+  const fit = item.matches && item.matches[0];
+  const badge = item.is_new ? `<span class="tag new">NEW</span>` : "";
+  const fitLine = fit
+    ? `<span class="fit ok">${icon("plane", "ic xs")}${esc(fit.aircraft_name)}</span>`
+    : `<span class="fit none">no aircraft matched</span>`;
+  const thumb = item.thumbnail
+    ? `<img src="${esc(item.thumbnail)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+    : `<div class="noimg">${icon("box", "ic")}</div>`;
+
+  return `<article class="dl-card">
+    <div class="dl-thumb">${thumb}${badge}</div>
+    <div class="dl-body">
+      <div class="dl-title">${esc(item.title)}</div>
+      <div class="dl-meta">
+        <span class="tag">${esc(item.aircraft_tag || "—")}</span>
+        ${fitLine}
+      </div>
+      <div class="dl-sub">
+        <span>${esc(item.size_human || "—")}</span><span class="sep">·</span>
+        <span>${esc(item.author || "unknown")}</span><span class="sep">·</span>
+        <span>${item.downloads} downloads</span>
+      </div>
+    </div>
+    <div class="dl-actions">
+      <a class="btn small" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer"
+         data-intent="${fit ? esc(fit.aircraft_id) : ""}"
+         title="Open the download page - the download will be picked up automatically">${icon("external")}Open</a>
+    </div>
+  </article>`;
+}
+
+function stagedHTML(pack) {
+  const options = (state.library ? state.library.aircraft : [])
+    .map((ac) => `<option value="${esc(ac.id)}">${esc(ac.name)}</option>`).join("");
+
+  return pack.candidates.map((cand, index) => {
+    const fit = pack.matches && pack.matches[0];
+    const notes = index === 0 && pack.notes.length
+      ? `<div class="staged-notes">${pack.notes.map((n) => esc(n)).join(" · ")}</div>` : "";
+    return `<div class="staged-row" data-staged="${esc(pack.id)}" data-candidate="${esc(cand.name)}">
+      <div class="staged-icon">${icon("box", "ic")}</div>
+      <div class="staged-main">
+        <div class="staged-name">${esc(cand.name)}</div>
+        <div class="staged-sub">
+          ${esc(pack.label)} <span class="sep">·</span>
+          ${cand.texture_count} textures <span class="sep">·</span>
+          ${fmtSize(cand.size_bytes)}
+        </div>${notes}
+      </div>
+      <select class="select staged-aircraft" title="Install into">
+        <option value="">Choose aircraft…</option>${options}
+      </select>
+      <button class="btn primary small" data-install>Install</button>
+      <button class="btn ghost icon" data-discard title="Discard">${icon("close")}</button>
+    </div>`;
+  }).join("");
+}
+
+function renderStaged() {
+  const box = $("#dl-staged");
+  box.innerHTML = dl.staged.map(stagedHTML).join("");
+  box.classList.toggle("hidden", dl.staged.length === 0);
+
+  box.querySelectorAll(".staged-row").forEach((row) => {
+    const pack = dl.staged.find((p) => p.id === row.dataset.staged);
+    const select = row.querySelector(".staged-aircraft");
+    // Preselect the best guess, but leave it a guess the user can override.
+    if (pack && pack.matches && pack.matches[0]) select.value = pack.matches[0].aircraft_id;
+
+    row.querySelector("[data-install]").onclick = async (event) => {
+      if (!select.value) { toast("Pick which aircraft this livery is for.", "bad"); return; }
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = "Installing…";
+      try {
+        const data = await api(`/api/staged/${pack.id}/install`, {
+          method: "POST",
+          body: { aircraft_id: select.value, candidate: row.dataset.candidate },
+        });
+        toast(data.result.message, "good");
+        dl.staged = data.staged;
+        state.library = data.library;
+        renderAll();
+        renderStaged();
+      } catch (err) {
+        toast(err.message, "bad");
+        button.disabled = false;
+        button.textContent = "Install";
+      }
+    };
+
+    row.querySelector("[data-discard]").onclick = async () => {
+      try {
+        const data = await api(`/api/staged/${pack.id}/discard`, { method: "POST", body: {} });
+        dl.staged = data.staged;
+        renderStaged();
+      } catch (err) { toast(err.message, "bad"); }
+    };
+  });
+}
+
+function renderCatalogue() {
+  $("#dl-list").innerHTML = dl.listings.length
+    ? dl.listings.map(dlCardHTML).join("")
+    : `<div class="empty" style="min-height:180px">${icon("download", "")}
+        <div class="t">Nothing indexed yet</div>
+        <div class="s">Press “Check for new” to read the listings from X-Plane.to.</div></div>`;
+  $("#dl-count").innerHTML = `<b>${dl.listings.length}</b> listings`;
+  $("#dl-list").querySelectorAll("[data-intent]").forEach((link) => {
+    link.addEventListener("click", () => {
+      // Fire and forget: the browser is navigating away in the same moment.
+      api("/api/intent", { method: "POST", body: { aircraft_id: link.dataset.intent } })
+        .catch(() => {});
+    });
+  });
+}
+
+async function loadCatalogue() {
+  const params = new URLSearchParams({ owned: dl.owned, limit: "60" });
+  if (dl.query) params.set("q", dl.query);
+  const data = await api(`/api/catalogue?${params}`);
+  dl.listings = data.listings;
+  const stats = data.stats;
+  $("#dl-readout").innerHTML =
+    `<b>${stats.listings}</b> indexed <span class="sep">·</span> ${esc(stats.sources.join(", "))}`
+    + (stats.refreshed_at ? ` <span class="sep">·</span> ${fmtDate(stats.refreshed_at)}` : "");
+  renderCatalogue();
+  refreshNewCount(stats.new);
+}
+
+function renderPendingBadge() {
+  const waiting = dl.staged.reduce((total, pack) => total + pack.candidates.length, 0);
+  const pill = $("#new-count");
+  if (waiting) {
+    // A pack sitting in staging is actionable, so it outranks "new listings".
+    pill.textContent = waiting;
+    pill.classList.add("waiting");
+    pill.classList.remove("hidden");
+    $("#downloads-btn").title = `${waiting} livery(s) downloaded and ready to install`;
+    return;
+  }
+  pill.classList.remove("waiting");
+  refreshNewCount(dl.newCount || 0);
+  $("#downloads-btn").title = "Find and install liveries";
+}
+
+function refreshNewCount(count) {
+  dl.newCount = count;
+  if (dl.staged.length) return;
+  const pill = $("#new-count");
+  pill.textContent = count;
+  pill.classList.toggle("hidden", !count);
+}
+
+async function stageFrom(request) {
+  if (dl.busy) return;
+  dl.busy = true;
+  $("#dl-intake").classList.add("busy");
+  try {
+    const data = await request();
+    if (data.thread) {
+      dl.thread = data.thread;
+      renderThread();
+      toast(`${data.thread.count} livery link(s) found in that page.`, "good");
+      return;
+    }
+    dl.staged = [data.staged, ...dl.staged];
+    renderStaged();
+    $("#dl-url").value = "";
+    toast(`Ready to install: ${data.staged.candidates.length} livery(s) found.`, "good");
+  } catch (err) {
+    toast(err.message, "bad");
+  } finally {
+    dl.busy = false;
+    $("#dl-intake").classList.remove("busy");
+  }
+}
+
+/* A saved thread page comes back as a list of links, not a staged pack. */
+function renderThread() {
+  const box = $("#dl-thread");
+  const thread = dl.thread;
+  box.classList.toggle("hidden", !thread);
+  if (!thread) return;
+
+  box.innerHTML = `<div class="thread-head">
+      <span>${thread.count} livery link(s)${thread.subject ? ` · ${esc(thread.subject)}` : ""}</span>
+      <button class="btn ghost small" data-thread-clear>${icon("close")}Clear</button>
+    </div>` + thread.links.map((link, index) => {
+    const fit = link.matches && link.matches[0];
+    const action = link.browser_only
+      ? `<a class="btn small" href="${esc(link.url)}" target="_blank" rel="noopener noreferrer"
+            title="This host only serves downloads to a browser">${icon("external")}Open</a>`
+      : `<button class="btn primary small" data-thread-fetch="${index}">Fetch</button>`;
+    return `<div class="thread-row">
+      <div class="thread-main">
+        <div class="thread-name">${esc(link.title)}</div>
+        <div class="thread-sub">${esc(new URL(link.url).hostname)}
+          ${fit ? `<span class="sep">·</span><span class="fit ok">${esc(fit.aircraft_name)}</span>` : ""}
+        </div>
+      </div>${action}
+    </div>`;
+  }).join("");
+
+  box.querySelector("[data-thread-clear]").onclick = async () => {
+    try { await api("/api/staged/000000000000/clear-thread", { method: "POST", body: {} }); }
+    catch { /* clearing is cosmetic */ }
+    dl.thread = null;
+    renderThread();
+  };
+  box.querySelectorAll("[data-thread-fetch]").forEach((button) => {
+    button.onclick = () => {
+      const link = dl.thread.links[Number(button.dataset.threadFetch)];
+      button.disabled = true;
+      button.textContent = "Fetching…";
+      stageFrom(() => api("/api/download", { method: "POST", body: { url: link.url } }))
+        .finally(() => { button.disabled = false; button.textContent = "Fetch"; });
+    };
+  });
+}
+
+async function uploadArchive(file) {
+  await stageFrom(async () => {
+    const res = await fetch("/api/upload", {
+      method: "POST",
+      headers: { "X-LM-Token": TOKEN, "X-LM-Filename": file.name, "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    let data = {};
+    try { data = await res.json(); } catch { /* empty body */ }
+    if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+    return data;
+  });
+}
+
+function renderWatchbar() {
+  const watch = dl.watching;
+  if (!watch) return;
+  const where = watch.folder || "no downloads folder found";
+  const live = watch.enabled && watch.active;
+  $("#watchbar").innerHTML = `
+    <span class="led ${live ? "on" : ""}"></span>
+    <span class="watch-text">${live
+      ? `Watching <code>${esc(where)}</code> — download anywhere and it appears here`
+      : `Not watching the downloads folder`}</span>
+    <label class="mini-toggle"><input type="checkbox" id="watch-on" ${watch.enabled ? "checked" : ""}> watch</label>
+    <label class="mini-toggle"><input type="checkbox" id="watch-auto" ${watch.auto_install ? "checked" : ""}> install automatically</label>`;
+
+  const save = async (body) => {
+    try { applyPending(await api("/api/watch", { method: "POST", body })); }
+    catch (err) { toast(err.message, "bad"); }
+  };
+  $("#watch-on").onchange = (e) => save({ enabled: e.target.checked });
+  $("#watch-auto").onchange = (e) => save({ auto_install: e.target.checked });
+}
+
+/* One shape of reply drives staged packs, thread links and the watcher. */
+function applyPending(data) {
+  dl.staged = data.staged;
+  dl.thread = data.thread;
+  dl.watching = data.watching;
+  renderStaged();
+  renderThread();
+  renderWatchbar();
+  renderPendingBadge();
+  (data.events || []).forEach((event) => {
+    if (event.error) toast(`${event.file}: ${event.error}`, "bad");
+    else if (event.installed) toast(event.installed, "good");
+    else toast(`${event.file} is ready to install.`, "good");
+  });
+  if ((data.events || []).some((e) => e.installed)) loadLibrary(true).then(renderAll);
+  return data;
+}
+
+/* Poll whether or not the panel is open. A livery that lands in the downloads
+   folder has to be noticed even when the user is looking at their library. */
+function startPending() {
+  if (dl.timer) return;
+  const tick = async () => {
+    try { applyPending(await api("/api/staged")); } catch { /* transient */ }
+  };
+  dl.timer = setInterval(tick, 4000);
+  tick();
+}
+
+function stopPending() {
+  clearInterval(dl.timer);
+  dl.timer = null;
+}
+
+async function openDownloads() {
+  $("#dl-modal").classList.remove("hidden");
+  try {
+    // Anything imported or downloaded earlier is still on the server.
+    applyPending(await api("/api/staged"));
+    startPending();
+    await loadCatalogue();
+  } catch (err) { toast(err.message, "bad"); }
+}
+
+function renderLaunch() {
+  const status = (state.info && state.info.xplane) || {};
+  const button = $("#launch-btn");
+  button.classList.toggle("hidden", !status.available);
+  button.classList.toggle("running", !!status.running);
+  button.disabled = !!status.running;
+  button.title = status.running
+    ? "X-Plane is already running"
+    : `Start ${status.executable || "X-Plane 12"}`;
+  button.lastChild.textContent = status.running ? "Flying" : "Fly";
+}
+
+function wireLaunch() {
+  $("#launch-btn").onclick = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const data = await api("/api/launch", { method: "POST", body: {} });
+      toast(data.result.message, "good");
+      state.info.xplane = data.xplane;
+    } catch (err) {
+      toast(err.message, "bad");
+    }
+    renderLaunch();
+    // X-Plane takes a while to show up as a process; re-check shortly after.
+    setTimeout(refreshXplaneStatus, 8000);
+  };
+  renderLaunch();
+  setInterval(refreshXplaneStatus, 30000);
+}
+
+async function refreshXplaneStatus() {
+  try {
+    const info = await api("/api/state");
+    // boot() may not have filled state.info in yet: this runs on its own timer.
+    state.info = { ...(state.info || {}), xplane: info.xplane };
+    renderLaunch();
+  } catch { /* the button simply keeps its last state */ }
+}
+
+function wireDownloads() {
+  $("#downloads-btn").onclick = openDownloads;
+  // Deep link, so the panel can be opened straight from a bookmark.
+  if (location.hash === "#get") setTimeout(openDownloads, 300);
+
+  $("#dl-refresh").onclick = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    const label = button.innerHTML;
+    button.textContent = "Checking…";
+    try {
+      const data = await api("/api/catalogue/refresh", { method: "POST", body: { limit: 100 } });
+      toast(data.added.length ? `${data.added.length} new listing(s).` : "Nothing new.", "good");
+      await loadCatalogue();
+    } catch (err) { toast(err.message, "bad"); }
+    button.disabled = false;
+    button.innerHTML = label;
+  };
+
+  $("#dl-fetch").onclick = () => {
+    const url = $("#dl-url").value.trim();
+    if (!url) { toast("Paste a download link first.", "bad"); return; }
+    stageFrom(() => api("/api/download", { method: "POST", body: { url } }));
+  };
+  $("#dl-url").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#dl-fetch").click(); });
+
+  $("#dl-pick").onclick = () => $("#dl-file").click();
+  $("#dl-file").onchange = (e) => { if (e.target.files[0]) uploadArchive(e.target.files[0]); };
+
+  let searchTimer;
+  $("#dl-search").addEventListener("input", (e) => {
+    clearTimeout(searchTimer);
+    dl.query = e.target.value.trim();
+    searchTimer = setTimeout(() => loadCatalogue().catch((err) => toast(err.message, "bad")), 150);
+  });
+
+  $$("#dl-scope .chip").forEach((chip) => {
+    chip.onclick = () => {
+      $$("#dl-scope .chip").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      dl.owned = chip.dataset.owned;
+      loadCatalogue().catch((err) => toast(err.message, "bad"));
+    };
+  });
+
+  // Dropping the archive you just downloaded is the whole point of the panel.
+  const card = $("#dl-modal .modal-card");
+  ["dragenter", "dragover"].forEach((type) => card.addEventListener(type, (e) => {
+    e.preventDefault();
+    card.classList.add("dropping");
+  }));
+  ["dragleave", "drop"].forEach((type) => card.addEventListener(type, (e) => {
+    e.preventDefault();
+    if (type === "drop" || e.target === card) card.classList.remove("dropping");
+  }));
+  card.addEventListener("drop", (e) => {
+    const file = e.dataTransfer.files[0];
+    if (file) uploadArchive(file);
+  });
+}
+
+wireDownloads();
+wireLaunch();

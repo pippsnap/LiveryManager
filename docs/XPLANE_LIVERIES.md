@@ -14,6 +14,26 @@ The X-Plane root holds `Aircraft/`, `Resources/`, `Custom Scenery/`,
 some users point us at a copied or partially synced folder, and being strict
 about the executable rejects installs that work fine.
 
+**More than one executable can be present.** Verified on the developer's
+install at `/mnt/games/Xplane 12/X-Plane 12`, which is on a drive shared with a
+Windows boot and holds *both* `X-Plane-x86_64` and `X-Plane.exe`, identical in
+size (76,150,760 bytes) and both marked executable:
+
+```bash
+find "<X-Plane 12>" -maxdepth 1 -iname "*X-Plane*" -printf "%M %s %p\n"
+```
+
+So "whichever one exists" is the wrong rule for launching the sim: the choice
+has to be made by platform (`actions._EXECUTABLES`), or a Linux user ends up
+running the Windows binary. Note the `.exe` is the Windows *binary*, not a
+launcher, so nothing on Linux can use it.
+
+**Telling whether the sim is already running.** On Linux, comparing
+`/proc/<pid>/exe` against the install root catches an X-Plane started from the
+desktop as well as one started by this app. No equivalent check is done on
+Windows or macOS, so there the app only knows about simulators it started
+itself.
+
 **Finding the root automatically.** The official installer records every
 install path, one per line, in a plain text file:
 

@@ -124,3 +124,110 @@ class HttpTests(InstallTestCase):
 
     def test_thumbnail_route_rejects_a_bogus_id(self):
         self.assertEqual(self.status("/api/thumb/abcdef123456", self.token), 404)
+
+
+class DownloadApiTests(InstallTestCase):
+    """The routes behind the download panel."""
+
+    def setUp(self):
+        super().setUp()
+        self.api = Api(self.library(), threading.Event())
+
+    def _pack(self, name="ToLiss A321 Swiss.zip", entries=None):
+        import zipfile
+        from pathlib import Path
+
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 400
+        path = Path(self._tmp.name) / name
+        with zipfile.ZipFile(path, "w") as zf:
+            for entry, data in (entries or {"Swiss HB-IJA/paint.png": png}).items():
+                zf.writestr(entry, data)
+        return path
+
+    def test_download_needs_a_url(self):
+        with self.assertRaises(ActionError):
+            self.api.download({"url": "   "})
+
+    def test_download_refuses_a_local_url(self):
+        from liverymanager.download import DownloadError
+
+        with self.assertRaises(DownloadError):
+            self.api.download({"url": "http://127.0.0.1:1/pack.zip"})
+
+    def test_open_archive_stages_without_installing(self):
+        payload = self.api.open_archive({"path": str(self._pack())})
+        staged = payload["staged"]
+        self.assertEqual([c["name"] for c in staged["candidates"]], ["Swiss HB-IJA"])
+        self.assertTrue(staged["matches"], "should suggest the A321")
+        json.dumps(payload)  # the panel has to be able to render this
+        # Nothing reached the aircraft yet.
+        self.assertNotIn("Swiss HB-IJA", [lv.name for lv in self.api.library.get().liveries])
+
+    def test_install_needs_an_aircraft(self):
+        staged = self.api.open_archive({"path": str(self._pack())})["staged"]
+        with self.assertRaises(ActionError):
+            self.api.staged_action(staged["id"], "install", {})
+
+    def test_install_puts_the_livery_in_the_library(self):
+        staged = self.api.open_archive({"path": str(self._pack())})["staged"]
+        payload = self.api.staged_action(
+            staged["id"], "install", {"aircraft_id": staged["matches"][0]["aircraft_id"]}
+        )
+        self.assertTrue(payload["result"]["ok"])
+        names = [lv["name"] for ac in payload["library"]["aircraft"] for lv in ac["liveries"]]
+        self.assertIn("Swiss HB-IJA", names)
+        self.assertEqual(payload["staged"], [])
+
+    def test_discard_clears_the_staged_pack(self):
+        staged = self.api.open_archive({"path": str(self._pack())})["staged"]
+        payload = self.api.staged_action(staged["id"], "discard", {})
+        self.assertEqual(payload["staged"], [])
+
+    def test_unknown_staged_action_is_refused(self):
+        staged = self.api.open_archive({"path": str(self._pack())})["staged"]
+        with self.assertRaises(ActionError):
+            self.api.staged_action(staged["id"], "explode", {})
+
+
+class UploadTests(InstallTestCase):
+    """The drop-a-zip-on-the-panel route."""
+
+    def setUp(self):
+        super().setUp()
+        self.api = Api(self.library(), threading.Event())
+
+    def _reader(self, payload: bytes):
+        def read_into(path):
+            path.write_bytes(payload)
+            return len(payload)
+        return read_into
+
+    def _zip_bytes(self):
+        import io, zipfile
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as zf:
+            zf.writestr("Swiss HB-IJA/paint.png", b"\x89PNG\r\n\x1a\n" + b"0" * 400)
+        return buffer.getvalue()
+
+    def test_an_uploaded_archive_is_staged_and_matched(self):
+        payload = self.api.upload("ToLiss A321 Swiss.zip", self._reader(self._zip_bytes()))
+        staged = payload["staged"]
+        self.assertEqual([c["name"] for c in staged["candidates"]], ["Swiss HB-IJA"])
+        self.assertIn("A321", staged["matches"][0]["aircraft_name"])
+        self.assertEqual(staged["label"], "ToLiss A321 Swiss.zip")
+
+    def test_a_browser_supplied_name_cannot_be_a_path(self):
+        payload = self.api.upload("../../../evil.zip", self._reader(self._zip_bytes()))
+        self.assertEqual(payload["staged"]["label"], "evil.zip")
+
+    def test_a_hostile_archive_is_refused_and_leaves_nothing(self):
+        import io, zipfile
+        from liverymanager.archive import ArchiveError
+
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as zf:
+            zf.writestr("../escaped.png", b"x")
+        with self.assertRaises(ArchiveError):
+            self.api.upload("evil.zip", self._reader(buffer.getvalue()))
+        self.assertEqual(self.api.library.list_staged(), [])
