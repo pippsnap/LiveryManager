@@ -31,6 +31,20 @@ class ScanTests(InstallTestCase):
         self.assertEqual(self.aircraft("Cessna Skyhawk").publisher, "Laminar Research")
         self.assertEqual(self.aircraft("ToLiSs A321 Hi Def").publisher, "")
 
+    def test_manufacturer_is_derived_by_every_available_route(self):
+        # Name, folder and ICAO code respectively - see brands.py.
+        self.assertEqual(self.aircraft("Cessna Skyhawk").manufacturer, "Cessna")
+        self.assertEqual(self.aircraft("ASK 21").manufacturer, "Schleicher")
+        self.assertEqual(self.aircraft("ToLiSs A321 Hi Def").manufacturer, "Airbus")
+
+    def test_developer_survives_an_addon_with_no_publisher_folder(self):
+        self.assertEqual(self.aircraft("Cessna Skyhawk").developer, "Laminar Research")
+        self.assertEqual(self.aircraft("ToLiSs A321 Hi Def").developer, "ToLiss")
+
+    def test_aircraft_are_sorted_by_manufacturer_then_name(self):
+        order = [(ac.manufacturer, ac.name) for ac in self.lib.aircraft]
+        self.assertEqual(order, sorted(order, key=lambda p: (p[0].lower(), p[1].lower())))
+
     def test_counts_liveries_per_aircraft(self):
         self.assertEqual(len(self.aircraft("Cessna Skyhawk").liveries), 3)
         self.assertEqual(len(self.aircraft("ToLiSs A321 Hi Def").liveries), 2)

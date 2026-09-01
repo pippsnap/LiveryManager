@@ -39,6 +39,9 @@ for payware that ships its own folder, e.g. `Aircraft/ToLissA321_V1p9p1/`) or
 one level down under a publisher folder (`Aircraft/Laminar Research/Cessna 172
 SP/`). Nesting deeper than that is rare but harmless to support.
 
+Note that the folder under `Aircraft/` is *not* a reliable publisher, let alone
+a manufacturer — see "Who built it, and who made the add-on" below.
+
 Once a folder contains an `.acf`, stop descending. Everything below it belongs
 to that aircraft, and walking into it means walking through gigabytes of
 textures, sounds and plugins for no benefit.
@@ -70,6 +73,50 @@ reading the whole file, which keeps a full-library scan under a second.
 
 `acf/_name` is what the user recognises ("ToLiSs A321 Hi Def"), not the folder
 name ("ToLissA321_V1p9p1"). Prefer it for display.
+
+### Who built it, and who made the add-on
+
+**X-Plane records neither.** The only strings an `.acf` carries are `_name`,
+`_ICAO`, `_author`, `_descrip` and `_tailnum` — verified by dumping every
+non-numeric `acf/` key from a ToLiss A321 and a Laminar Cessna 172. There is no
+manufacturer field, no developer field, and no vendor id anywhere in the file.
+
+Two separate facts have to be inferred, and they are unrelated:
+
+| | Question | Example |
+| --- | --- | --- |
+| **Manufacturer** | who built the real aeroplane | Airbus, Cessna, Boeing |
+| **Developer** | who made the add-on | ToLiss, FlightFactor, Laminar Research |
+
+ToLiss makes Airbus aircraft, FlightFactor makes Boeings, and Laminar ships
+twenty different manufacturers inside one folder. Treating the folder under
+`Aircraft/` as "the publisher" collapses these into one wrong answer: every
+top-level payware add-on (ToLiss, X-Works) falls into "Other" while twenty
+unrelated aircraft pile up under "Laminar Research".
+
+`brands.py` resolves them from the strings that do exist:
+
+* **Manufacturer** — match a known maker against `_name`, then the folder name,
+  then `_descrip`; fall back to the `_ICAO` family (`A321` → Airbus). The name
+  is checked first but the folder is often the more complete of the two:
+  Laminar's `_name` is `F-14 Tomcat` while the folder is
+  `Grumman F-14 Tomcat`, and `ALIA 250` lives in `BETA Technologies Alia-250`.
+  The ICAO fallback exists for payware named after its developer, where nothing
+  else mentions the maker at all (`ToLiSs A321 Hi Def` in `ToLissA321_V1p9p1`).
+* **Developer** — the publisher folder when there is one, since that is what
+  the developer chose to call itself on disk; otherwise match a known
+  developer against the folder and name.
+
+Two traps worth keeping in mind:
+
+* **`_author` is not the developer.** On a ToLiss A321 it reads `Gliding Kiwi`,
+  who painted a livery. It is never consulted for this.
+* **Match longest alias first.** `Robinson R22 Beta II` contains both
+  "robinson" and "beta", and only one of them is the manufacturer.
+
+Both fields are best-effort and may be empty; nothing in the scan depends on
+them. In the reference install all 28 aircraft resolved, spread across 16
+manufacturers and 4 developers.
 
 ### Multiple `.acf` files per aircraft
 

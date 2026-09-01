@@ -14,6 +14,7 @@ import re
 import time
 from pathlib import Path
 
+from .brands import identify_developer, identify_manufacturer
 from .config import DEFAULT_DISABLED_DIR
 from .models import NOTE_EXTENSIONS, TEXTURE_EXTENSIONS, Aircraft, Library, Livery, make_id
 from .xplane import read_version
@@ -210,12 +211,17 @@ def scan_aircraft(path: Path, publisher: str, disabled_dir_name: str) -> Aircraf
     primary = pick_primary_acf(acf_files)
     props = parse_acf(primary) if primary else {}
 
+    name = props.get("_name") or path.name
     aircraft = Aircraft(
         id=make_id(str(path)),
         folder_name=path.name,
         path=path,
         publisher=publisher,
-        name=props.get("_name") or path.name,
+        name=name,
+        manufacturer=identify_manufacturer(
+            name, path.name, props.get("_ICAO"), props.get("_descrip") or ""
+        ),
+        developer=identify_developer(publisher, name, path.name),
         icao=props.get("_ICAO"),
         author=props.get("_author"),
         description=props.get("_descrip"),
@@ -304,8 +310,11 @@ def scan(root: str | Path, disabled_dir_name: str = DEFAULT_DISABLED_DIR) -> Lib
         if aircraft is not None:
             found.append(aircraft)
 
-    # Aircraft without a publisher folder sort last under "Other".
-    library.aircraft = sorted(found, key=lambda ac: (ac.publisher.lower() or "\uffff", ac.name.lower()))
+    # Sorted the way the UI groups them: by manufacturer, then by aircraft.
+    # Anything we could not identify sorts last, under "Other".
+    library.aircraft = sorted(
+        found, key=lambda ac: (ac.manufacturer.lower() or "\uffff", ac.name.lower())
+    )
     library.scanned_at = time.time()
     library.scan_seconds = round(time.time() - started, 3)
     return library

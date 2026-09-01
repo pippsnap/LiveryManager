@@ -86,6 +86,10 @@ class Aircraft:
     path: Path
     publisher: str
     name: str
+    # Derived, best-effort: who built the aeroplane and who made the add-on.
+    # Either can be "" when nothing on disk says. See brands.py.
+    manufacturer: str = ""
+    developer: str = ""
     icao: str | None = None
     author: str | None = None
     description: str | None = None
@@ -112,6 +116,8 @@ class Aircraft:
             "folder_name": self.folder_name,
             "path": str(self.path),
             "publisher": self.publisher,
+            "manufacturer": self.manufacturer,
+            "developer": self.developer,
             "name": self.name,
             "icao": self.icao,
             "author": self.author,

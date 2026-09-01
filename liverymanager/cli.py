@@ -146,7 +146,7 @@ def cmd_aircraft(args, lib: LiveryLibrary) -> int:
             counts += f"+{aircraft.disabled_count}"
         print(
             f"{aircraft.name[:37]:<38} {(aircraft.icao or '-'):<6} {counts:>9} "
-            f"{human_size(aircraft.size_bytes):>9}  {dim(aircraft.publisher or 'Aircraft/')}"
+            f"{human_size(aircraft.size_bytes):>9}  {dim(aircraft.developer or aircraft.publisher or 'Aircraft/')}"
         )
     return 0
 
