@@ -2,8 +2,10 @@
 
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from functools import partial
 from http.server import ThreadingHTTPServer
 
@@ -126,8 +128,8 @@ class HttpTests(InstallTestCase):
         self.assertEqual(self.status("/api/thumb/abcdef123456", self.token), 404)
 
 
-class DownloadApiTests(InstallTestCase):
-    """The routes behind the download panel."""
+class InstallApiTests(InstallTestCase):
+    """The routes behind the install panel."""
 
     def setUp(self):
         super().setUp()
@@ -135,7 +137,6 @@ class DownloadApiTests(InstallTestCase):
 
     def _pack(self, name="ToLiss A321 Swiss.zip", entries=None):
         import zipfile
-        from pathlib import Path
 
         png = b"\x89PNG\r\n\x1a\n" + b"0" * 400
         path = Path(self._tmp.name) / name
@@ -144,15 +145,32 @@ class DownloadApiTests(InstallTestCase):
                 zf.writestr(entry, data)
         return path
 
-    def test_download_needs_a_url(self):
+    def test_open_archive_needs_a_path(self):
         with self.assertRaises(ActionError):
-            self.api.download({"url": "   "})
+            self.api.open_archive({"path": "   "})
 
-    def test_download_refuses_a_local_url(self):
-        from liverymanager.download import DownloadError
+    def test_scanning_the_downloads_folder_stages_what_is_in_it(self):
+        """The panel button: install liveries downloaded before the app ran."""
+        import os
 
-        with self.assertRaises(DownloadError):
-            self.api.download({"url": "http://127.0.0.1:1/pack.zip"})
+        folder = Path(self._tmp.name) / "Downloads"
+        folder.mkdir()
+        pack = self._pack("ToLiss A321 Swiss.zip")
+        pack.rename(folder / pack.name)
+        past = time.time() - 3600
+        os.utime(folder / pack.name, (past, past))
+
+        self.api.library.config.downloads_dir = str(folder)
+        self.api.library.config.auto_install = False
+        payload = self.api.scan_downloads({})
+        self.assertEqual(payload["scanned"], 1)
+        self.assertEqual(len(payload["staged"]), 1)
+        json.dumps(payload)  # the panel has to be able to render this
+
+    def test_scanning_a_folder_that_is_not_there_is_refused(self):
+        self.api.library.config.downloads_dir = str(Path(self._tmp.name) / "gone")
+        with self.assertRaises(ActionError):
+            self.api.scan_downloads({})
 
     def test_open_archive_stages_without_installing(self):
         payload = self.api.open_archive({"path": str(self._pack())})

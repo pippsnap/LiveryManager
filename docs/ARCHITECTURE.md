@@ -21,6 +21,14 @@
              preview.py                (thumbnails, optional Pillow)
 ```
 
+Installing a downloaded livery is a second path into the same `actions.py`:
+
+```
+   Downloads/ ──► watcher.py ──► staging.py ──► archive.py ──► actions.py
+                  what just       which of your   unpack and     install
+                  landed there    aircraft is it  check it       into it
+```
+
 `LiveryLibrary` is the only thing the two front ends talk to. Both the CLI and
 the web UI are thin: they format output and collect input, and every decision
 about the filesystem lives below them. Adding a third front end (a native GUI,
@@ -34,7 +42,10 @@ say) means implementing exactly one interface.
 | `xplane.py` | Finding installs and proving a folder really is one. No knowledge of liveries. |
 | `models.py` | `Aircraft`, `Livery`, `Library`, id generation, human-readable sizes. Pure data. |
 | `scanner.py` | Filesystem → models. All the X-Plane layout knowledge lives here. |
-| `actions.py` | Every write: enable, disable, rename, delete, restore, purge. All the safety rules. |
+| `actions.py` | Every write: enable, disable, rename, delete, restore, purge, install. All the safety rules. |
+| `archive.py` | Unpacking an archive and finding the liveries in it. Trusts nothing inside one. |
+| `staging.py` | The holding area between "downloaded" and "installed", and the guess at which aircraft a pack is for. |
+| `watcher.py` | Polls the downloads folder for archives that have finished arriving. |
 | `preview.py` | Turning a livery's images into a cached thumbnail. Degrades without Pillow. |
 | `library.py` | Holds current state, serialises mutations behind a lock, re-scans after writes. |
 | `cli.py` | argparse front end. |
@@ -52,8 +63,7 @@ previews.
 **A local web UI instead of a desktop toolkit.** Tkinter is not installed on
 every Linux box (it was broken on the machine this was built on), PySide6 is a
 150 MB dependency, and neither renders a thumbnail grid as easily as a browser.
-A localhost server reaches the same UI on any OS, and it is the natural shape
-for the planned downloader, which will need to talk HTTP anyway.
+A localhost server reaches the same UI on any OS.
 
 **The browser is not trusted with paths.** Liveries are addressed by a short
 id derived from their path (`make_id`). The server resolves an id against the
@@ -77,6 +87,14 @@ X-Plane install, so it stays on the same filesystem and is instant even for a
 gigabyte of textures. `purge` is the only operation that destroys anything, and
 only the user can trigger it.
 
+**Downloads come in through the filesystem, not the network.** The app fetches
+nothing itself: you download a paint in your own browser, which is the only
+thing that can pass a site's checks and use the session you are already signed
+in to. `watcher.py` notices the archive land, and everything after that is
+local. Nothing is installed on a guess — `staging.py` ranks the aircraft you
+own against the pack, and only an unambiguous match is installed without being
+asked (`LiveryLibrary._certain`).
+
 ## Data flow of a click
 
 1. The browser POSTs `/api/livery/<id>/disable` with the session token.
@@ -86,3 +104,16 @@ only the user can trigger it.
    existing destination, and renames the folder into `liveries_disabled/`.
 5. `LiveryLibrary` re-scans and returns the whole library.
 6. The page re-renders from that payload — no client-side state to drift.
+
+## Data flow of a download
+
+1. `DownloadWatcher` sees a new `.zip` in the downloads folder stop growing.
+   (Files that were there before the app started are ignored until the user
+   asks for a sweep — `LiveryLibrary.scan_downloads`.)
+2. `LiveryLibrary._on_downloaded` is the single funnel for both routes.
+3. `StagingArea.add_from_file` unpacks it into the cache — never the X-Plane
+   folder — and `archive.find_liveries` reports what is inside.
+4. `rank_aircraft` scores the pack against every aircraft owned, using the
+   picker icons in the pack, which name the `.acf` they belong to.
+5. Certain match and auto-install on: `actions.install_from_dir` moves it in.
+   Otherwise it waits in the panel for the user to pick the aircraft.

@@ -1,10 +1,9 @@
 """Watching the Downloads folder for liveries.
 
-This is what makes downloading from a site the app cannot reach feel like it
-happens inside the app. The browser does the part only a browser can do — pass
-the site's checks, use the session that is already signed in — and the moment
-the archive lands on disk, the app picks it up, unpacks it, works out which
-aircraft it is for and offers to install it.
+This is how a livery gets installed. The browser does the part only a browser
+can do — pass a site's checks, use the session that is already signed in — and
+the moment the archive lands on disk the app picks it up, unpacks it, works out
+which aircraft it is for and puts it there.
 
 It is deliberately narrow about what it will touch:
 
@@ -38,6 +37,40 @@ POLL_SECONDS = 3.0
 
 #: Ignore anything the browser is still writing under a temporary name.
 PARTIAL_SUFFIXES = (".crdownload", ".part", ".partial", ".download", ".tmp", ".opdownload")
+
+
+def _is_archive(path: Path) -> bool:
+    """Whether a name is one the app will even look inside."""
+    if path.name.lower().endswith(PARTIAL_SUFFIXES):
+        return False
+    return path.suffix.lower() in ARCHIVE_SUFFIXES
+
+
+def settled_archives(folder: Path) -> list[Path]:
+    """Every finished archive sitting in a folder right now, newest first.
+
+    The watcher only ever reports files that arrive while the app is running,
+    so anything downloaded beforehand is invisible to it. This is how those
+    are found, and it runs only when the user asks for it outright.
+    """
+    cutoff = time.time() - SETTLE_SECONDS
+    found: list[tuple[float, Path]] = []
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return []
+    for entry in entries:
+        if not _is_archive(entry):
+            continue
+        try:
+            stat = entry.stat()
+        except OSError:
+            continue
+        # A file still being written is left for the next sweep.
+        if not entry.is_file() or stat.st_size == 0 or stat.st_mtime > cutoff:
+            continue
+        found.append((stat.st_mtime, entry))
+    return [path for _, path in sorted(found, reverse=True)]
 
 
 def default_downloads_dir() -> Path | None:
@@ -106,11 +139,7 @@ class DownloadWatcher:
 
         found = []
         for entry in entries:
-            if entry.name.lower().endswith(PARTIAL_SUFFIXES):
-                continue
-            if entry.suffix.lower() not in ARCHIVE_SUFFIXES:
-                continue
-            if entry in self._handled:
+            if not _is_archive(entry) or entry in self._handled:
                 continue
             try:
                 stat = entry.stat()
@@ -141,16 +170,29 @@ class DownloadWatcher:
                 record.last_change = now
                 continue
             if size > 0 and now - record.last_change >= SETTLE_SECONDS:
-                self._handled.add(path)
-                self._pending.pop(path, None)
                 delivered.append(path)
 
         for path in delivered:
-            try:
-                self.on_archive(path)
-            except Exception as exc:  # a bad archive must not stop the watcher
-                self.errors.append(f"{path.name}: {exc}")
+            self.deliver(path)
         return delivered
+
+    def deliver(self, path: Path) -> None:
+        """Hand one archive over, marking it done either way."""
+        self.mark_handled(path)
+        try:
+            self.on_archive(path)
+        except Exception as exc:  # a bad archive must not stop the watcher
+            self.errors.append(f"{path.name}: {exc}")
+
+    def mark_handled(self, path: Path) -> None:
+        """Never hand this file over: it has been dealt with already.
+
+        A manual sweep of the folder and the poller can otherwise both reach
+        the same file, and the pack would be staged twice.
+        """
+        path = Path(path)
+        self._handled.add(path)
+        self._pending.pop(path, None)
 
     # --- running in the background -------------------------------------------
 
@@ -173,4 +215,5 @@ __all__ = [
     "ARCHIVE_SUFFIXES",
     "DownloadWatcher",
     "default_downloads_dir",
+    "settled_archives",
 ]

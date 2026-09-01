@@ -63,6 +63,12 @@ liverymanager
   names.
 * **Search and filter** across every aircraft at once, by name, airline, author
   or tag, sorted by size when you are hunting for what to remove.
+* **Installs what you download.** Download a paint in your own browser from
+  wherever you like; LiveryManager watches your downloads folder, unpacks the
+  archive, works out which of your aircraft it is for — the picker icons inside
+  a pack name the `.acf` they belong to — and installs it. When the aircraft is
+  not obvious it waits and asks. You can also drop a `.zip` onto the panel, or
+  point it at archives you downloaded earlier.
 
 ## Command line
 
@@ -81,6 +87,8 @@ liverymanager enable "757 DHL"
 liverymanager rename "757 DHL" "757 DHL Express"
 liverymanager delete "757 DHL"         # to the trash
 liverymanager trash                    # list, --restore <id>, --purge
+liverymanager install paint.zip        # unpack and install one archive
+liverymanager downloads                # install what is in your downloads folder
 liverymanager doctor                   # report every problem it can find
 liverymanager web --no-browser         # just serve the UI
 ```
@@ -108,7 +116,7 @@ That was the main design constraint. The rules the code follows:
 | [docs/XPLANE_LIVERIES.md](docs/XPLANE_LIVERIES.md) | How X-Plane 12 actually stores aircraft and liveries, verified against a real install. Read this first if you touch the scanner. |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Module map, data flow, and the reasoning behind the design. |
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Running the app and the tests, verifying the UI, house rules. |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | What comes next, including the livery downloader. |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | What comes next. |
 
 ## Tests
 
@@ -116,11 +124,12 @@ That was the main design constraint. The rules the code follows:
 python3 -m unittest discover -s . -p "test_*.py"
 ```
 
-Around 60 tests covering detection, validation, scanning, every mutation, the
-safety guards and the HTTP layer. They build a synthetic X-Plane tree in a
+Around 170 tests covering detection, validation, scanning, every mutation,
+unpacking, installing, the safety guards and the HTTP layer. They build a synthetic X-Plane tree in a
 temporary folder and never touch your real install.
 
 ## Status
 
-Version 0.1. Browsing and managing works and is tested against a real
-installation. The downloader is designed but not built — see the roadmap.
+Version 0.1. Managing your library and installing what you download both work
+and are tested against a real installation. The app never fetches anything
+itself — your browser downloads, LiveryManager installs.

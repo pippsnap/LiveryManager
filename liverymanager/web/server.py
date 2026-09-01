@@ -27,7 +27,6 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .. import __version__
 from ..actions import ActionError
 from ..archive import ArchiveError
-from ..download import DownloadError
 from ..staging import StagingError
 from ..library import LiveryLibrary
 from ..preview import HAVE_PILLOW, thumbnail
@@ -36,17 +35,6 @@ STATIC_DIR = Path(__file__).parent / "static"
 MAX_BODY_BYTES = 64 * 1024
 #: Uploads bypass the JSON body limit; they are archives, not requests.
 MAX_UPLOAD_BYTES = 2 * 1024**3
-
-
-def _looks_like_html(path: Path) -> bool:
-    """Sniff the content, not the extension - browsers name saved pages freely."""
-    if path.suffix.lower() in {".html", ".htm", ".mhtml"}:
-        return True
-    try:
-        head = path.open("rb").read(1024).lstrip().lower()
-    except OSError:
-        return False
-    return head.startswith((b"<!doctype html", b"<html", b"<?xml"))
 
 
 class Api:
@@ -109,34 +97,7 @@ class Api:
             raise ActionError(f"Unknown action '{action}'.")
         return {"result": result.to_dict(), "library": self.library.get().to_dict()}
 
-    # --- finding liveries -----------------------------------------------------
-
-    def catalogue(self, query: dict) -> dict:
-        """Search the local index. Never goes to the network."""
-        catalogue = self.library.catalogue
-        listings = self.library.browse(
-            query=query.get("q", [""])[0],
-            owned_only=query.get("owned", ["1"])[0] not in {"0", "", "false"},
-            limit=int(query.get("limit", ["60"])[0] or 60),
-        )
-        new_ids = {lst.id for lst in catalogue.new_listings()}
-        return {
-            "listings": [{**lst.to_dict(), "is_new": lst.id in new_ids} for lst in listings],
-            "stats": catalogue.stats(),
-        }
-
-    def catalogue_refresh(self, body: dict) -> dict:
-        """Ask the sources what is new. The only route that crawls."""
-        added = self.library.refresh_catalogue(
-            full=bool(body.get("full")), limit=int(body.get("limit") or 200)
-        )
-        self.library.catalogue.mark_seen()
-        return {
-            "added": [lst.to_dict() for lst in added],
-            "stats": self.library.catalogue.stats(),
-        }
-
-    # --- downloading and installing ------------------------------------------
+    # --- installing what lands in the downloads folder ------------------------
 
     def staged(self, query: dict) -> dict:
         """Everything waiting to be installed, plus anything the watcher found.
@@ -147,7 +108,6 @@ class Api:
         folder = self.library.downloads_dir()
         return {
             "staged": [s.to_dict() for s in self.library.list_staged()],
-            "thread": self.library.thread(),
             "events": self.library.take_watch_events(),
             "watching": {
                 "enabled": self.library.config.watch_downloads,
@@ -181,23 +141,12 @@ class Api:
             self.library.stop_watching()
         return self.staged({})
 
-    def intent(self, body: dict) -> dict:
-        """Record which aircraft the user just left to go shopping for."""
-        self.library.set_intent((body.get("aircraft_id") or "").strip() or None)
-        return {"ok": True}
-
-    def download(self, body: dict) -> dict:
-        """Fetch a URL and hold what came back for confirmation.
-
-        Nothing is installed here. The reply describes what the archive turned
-        out to hold and which of the user's aircraft it looks like it is for;
-        the install is a second, explicit request.
-        """
-        url = (body.get("url") or "").strip()
-        if not url:
-            raise ActionError("Paste a download link first.")
-        staged = self.library.stage_url(url)
-        return {"staged": staged.to_dict()}
+    def scan_downloads(self, body: dict) -> dict:
+        """Sweep the downloads folder for archives that were already there."""
+        found = self.library.scan_downloads()
+        payload = self.staged({})
+        payload["scanned"] = len(found)
+        return payload
 
     def upload(self, filename: str, read_into) -> dict:
         """Stage an archive the browser handed us.
@@ -207,16 +156,12 @@ class Api:
         basename before it is used - it is no more trustworthy than a name
         from a web server.
         """
-        from ..download import safe_filename, staging_dir
+        from ..staging import intake_dir, safe_filename
 
-        folder = Path(tempfile.mkdtemp(prefix="upload-", dir=staging_dir()))
+        folder = Path(tempfile.mkdtemp(prefix="upload-", dir=intake_dir()))
         path = folder / safe_filename(filename)
         try:
             read_into(path)
-            # A saved forum page is a list of liveries, not a livery: parse it
-            # for links instead of trying to unpack it.
-            if _looks_like_html(path):
-                return self.library.import_thread(path)
             staged = self.library.stage_file(path)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
@@ -248,9 +193,6 @@ class Api:
                 "staged": [s.to_dict() for s in self.library.list_staged()],
                 "library": self.library.get().to_dict(),
             }
-        if action == "clear-thread":
-            self.library.clear_thread()
-            return {"result": {"ok": True, "message": "Cleared."}, "thread": None}
         if action == "discard":
             self.library.discard_staged(staged_id)
             return {
@@ -364,12 +306,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.api.trash(query))
             if path == "/api/staged":
                 return self._json(self.api.staged(query))
-            if path == "/api/catalogue":
-                return self._json(self.api.catalogue(query))
             match = re.fullmatch(r"/api/thumb/([0-9a-f]{6,32})", path)
             if match:
                 return self._serve_thumb(match.group(1))
-        except (ActionError, ArchiveError, DownloadError, StagingError) as exc:
+        except (ActionError, ArchiveError, StagingError) as exc:
             return self._error(str(exc))
         except Exception as exc:  # pragma: no cover - last-resort guard
             return self._error(f"Unexpected error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -401,12 +341,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.api.launch(body))
             if path == "/api/watch":
                 return self._json(self.api.watch_settings(body))
-            if path == "/api/intent":
-                return self._json(self.api.intent(body))
-            if path == "/api/catalogue/refresh":
-                return self._json(self.api.catalogue_refresh(body))
-            if path == "/api/download":
-                return self._json(self.api.download(body))
+            if path == "/api/scan-downloads":
+                return self._json(self.api.scan_downloads(body))
             if path == "/api/open-archive":
                 return self._json(self.api.open_archive(body))
             if path == "/api/quit":
@@ -421,7 +357,7 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/trash/(\w+)", path)
             if match:
                 return self._json(self.api.trash_action(match.group(1), body))
-        except (ActionError, ArchiveError, DownloadError, StagingError) as exc:
+        except (ActionError, ArchiveError, StagingError) as exc:
             return self._error(str(exc))
         except Exception as exc:  # pragma: no cover - last-resort guard
             return self._error(f"Unexpected error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -441,7 +377,7 @@ class Handler(BaseHTTPRequestHandler):
     def _serve_thumb(self, livery_id: str) -> None:
         try:
             livery = self.library_ref.livery(livery_id)
-        except (ActionError, ArchiveError, DownloadError, StagingError) as exc:
+        except (ActionError, ArchiveError, StagingError) as exc:
             return self._error(str(exc), HTTPStatus.NOT_FOUND)
         image = thumbnail(livery)
         if image is None:

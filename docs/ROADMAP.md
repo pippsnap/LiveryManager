@@ -6,6 +6,14 @@ Setup with auto-detection and validation, full-library scan with previews and
 sizes, enable/disable/rename/delete with an undoable trash, problem detection,
 search and filters, a matching CLI, and a test suite.
 
+## Done — installing what you download
+
+Drop a pack in, or let the downloads folder do it for you: the archive is
+unpacked into a cache, checked, matched against the aircraft you own, and
+installed. An unambiguous match — the pack's picker icons name an `.acf` you
+have — goes in without asking; anything else waits in the panel. The "zip with
+one extra folder level" case that silently breaks a paint is detected.
+
 ## Next — quality of life
 
 These are small, self-contained, and each one is useful on its own.
@@ -18,48 +26,31 @@ These are small, self-contained, and each one is useful on its own.
   plus file count first, and only hash contents for the candidates that match.
 * **"What can I delete?" view.** Liveries sorted by size, showing what has not
   been touched in a year. Folder mtime is already collected.
-* **Install from a zip or a folder.** Drag a downloaded pack in, pick the
-  aircraft, and have it unpacked into the right place — including detecting the
-  common "zip contains one extra folder level" case that silently breaks a
-  paint. This is the single most useful missing feature and needs no network
-  access at all.
 * **Backup and restore a livery set.** Export the enabled/disabled state (and
   optionally the folders) so a reinstall or a new machine can be brought back
   to the same configuration.
 * **Notes and favourites** per livery, stored in LiveryManager's own config so
   nothing is written into the aircraft folder.
 
-## Later — the downloader
+## Parked — finding liveries from inside the app
 
-The goal is: find a paint for an aircraft you own and install it correctly,
-without leaving the app.
+An in-app browser for x-plane.to was built and then taken back out: searching a
+catalogue is a different job from managing a library, and the download half
+works better in a real browser, which can pass a site's checks and is already
+signed in. The code is on the **`xplaneto-browser`** branch — the catalogue
+index and its crawler, a saved-forum-thread importer for x-plane.org, and a
+URL fetcher with SSRF and size guards. What it taught us stayed behind:
 
-**Design sketch.** Introduce a `sources` package where each source implements a
-small interface — `search(aircraft) -> [Listing]`, `fetch(listing) -> archive`
-— and keep everything else source-agnostic. The install half is the same code
-path as "install from a zip" above, so build that first: it is the risky part
-(unpacking into someone's aircraft folder) and it is testable offline.
+* **Matching a pack to an aircraft you own** was the hard problem, not
+  downloading. It lives in `staging.py` and is the reason auto-install can be
+  trusted; the regression cases are in `tests/test_install.py`.
+* **Respect the sources.** Community sites are ad-supported and their terms do
+  not anticipate a scraper. Not fetching at all sidesteps this entirely.
+* **Never trust an archive** — absolute paths, `..`, zip bombs. `archive.py`
+  owns this and is tested.
 
-**Things to get right before writing any of it:**
-
-* **Matching a listing to an aircraft you own** is the hard problem, not
-  downloading. Aircraft have no stable identifier — `acf/_ICAO` plus the
-  author and folder name is the best signal available, and it is fuzzy. Expect
-  to ask the user to confirm the target aircraft.
-* **Respect the sources.** Most X-Plane livery sites (x-plane.org above all)
-  are community-run, ad-supported, and their terms do not anticipate a scraper.
-  Check each site's terms and `robots.txt`, identify the client honestly in the
-  User-Agent, cache aggressively, and rate-limit. Prefer any official API or
-  feed over scraping HTML. If a site does not want automated access, respect
-  that and support pasting a download link instead.
-* **Never trust an archive.** Refuse absolute paths and `..` entries, cap the
-  uncompressed size and the file count, and unpack to a temporary folder that
-  is validated before anything moves into the aircraft folder.
-* **Verify before installing.** A downloaded pack should be checked for the
-  same problems the scanner already reports — no textures, an extra nesting
-  level, junk files — and offer to fix them rather than dumping it in.
-* **Make it undoable.** An installed livery should be removable in one click,
-  which the existing trash already handles.
+If it comes back, it should be a way to *find* a paint that hands the download
+to the browser, not a mirror.
 
 ## Ideas that need more thought
 

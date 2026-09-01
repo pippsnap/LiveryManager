@@ -8,13 +8,14 @@ that are none of this app's business.
 
 from __future__ import annotations
 
+import os
 import tempfile
 import time
 import unittest
 import zipfile
 from pathlib import Path
 
-from liverymanager.watcher import DownloadWatcher
+from liverymanager.watcher import DownloadWatcher, settled_archives
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 400
 
@@ -83,8 +84,6 @@ class WatcherTests(unittest.TestCase):
     def test_files_older_than_the_start_time_are_ignored(self):
         """Starting the app must not sweep up what was already in there."""
         old = self._write("downloaded-last-year.zip")
-        import os
-
         os.utime(old, (time.time() - 86400, time.time() - 86400))
         watcher = DownloadWatcher(self.folder, self.seen.append)  # since = now
         watcher.poll()
@@ -117,6 +116,49 @@ class WatcherTests(unittest.TestCase):
         self.assertTrue(watcher.errors)
 
 
+class SettledArchiveTests(unittest.TestCase):
+    """What a manual sweep of the downloads folder will pick up."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, name: str, body: bytes = b"data", age: float = 3600) -> Path:
+        path = self.folder / name
+        path.write_bytes(body)
+        stamp = time.time() - age
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def test_finds_the_archives_newest_first(self):
+        self.write("old.zip", age=7200)
+        self.write("new.zip", age=60)
+        self.assertEqual([p.name for p in settled_archives(self.folder)], ["new.zip", "old.zip"])
+
+    def test_ignores_everything_that_is_not_an_archive(self):
+        self.write("invoice.pdf")
+        self.write("livery.zip")
+        self.assertEqual([p.name for p in settled_archives(self.folder)], ["livery.zip"])
+
+    def test_ignores_a_part_downloaded_file(self):
+        self.write("pack.zip.crdownload")
+        self.assertEqual(settled_archives(self.folder), [])
+
+    def test_leaves_a_file_that_is_still_being_written(self):
+        self.write("arriving.zip", age=0)
+        self.assertEqual(settled_archives(self.folder), [])
+
+    def test_ignores_an_empty_file(self):
+        self.write("empty.zip", body=b"")
+        self.assertEqual(settled_archives(self.folder), [])
+
+    def test_a_missing_folder_is_not_an_error(self):
+        self.assertEqual(settled_archives(self.folder / "nope"), [])
+
+
 class WatcherLibraryTests(unittest.TestCase):
     """The library end: a download becomes a staged, matched pack."""
 
@@ -142,19 +184,19 @@ class WatcherLibraryTests(unittest.TestCase):
             zf.writestr("Swiss HB-IJA/paint.png", PNG)
         return path
 
+    def _old_pack(self, name: str) -> Path:
+        """A pack that was in the folder before the app was ever started."""
+        path = self._pack(name)
+        past = time.time() - 3600
+        os.utime(path, (past, past))
+        return path
+
     def test_a_downloaded_pack_is_staged_and_matched(self):
         self.lib._on_downloaded(self._pack("ToLiss A321 Swiss.zip"))
         staged = self.lib.list_staged()
         self.assertEqual(len(staged), 1)
         self.assertIn("A321", staged[0].matches[0]["aircraft_name"])
         self.assertEqual(len(self.lib.take_watch_events()), 1)
-
-    def test_the_aircraft_you_were_browsing_wins_over_the_file_name(self):
-        """A pack named after a registration says nothing; the intent does."""
-        cessna = next(ac for ac in self.lib.get().aircraft if "Skyhawk" in ac.name)
-        self.lib.set_intent(cessna.id)
-        self.lib._on_downloaded(self._pack("HB-JHA.zip"))
-        self.assertEqual(self.lib.list_staged()[0].matches[0]["aircraft_id"], cessna.id)
 
     def test_auto_install_is_on_by_default(self):
         """A download the app is sure about should not need a click."""
@@ -233,6 +275,72 @@ class WatcherLibraryTests(unittest.TestCase):
         result = restarted.install_staged(staged.id, staged.matches[0]["aircraft_id"])
         self.assertTrue(result.ok)
         self.assertIn("Swiss HB-IJA", [lv.name for lv in restarted.get().liveries])
+
+    def test_a_sweep_stages_what_was_in_the_folder_first(self):
+        """The whole point: liveries downloaded before the app was opened."""
+        self._old_pack("ToLiss A321 Swiss.zip")
+        self.assertEqual(len(self.lib.scan_downloads()), 1)
+        self.assertIn("A321", self.lib.list_staged()[0].matches[0]["aircraft_name"])
+
+    def test_a_sweep_leaves_a_file_it_already_took(self):
+        self._old_pack("ToLiss A321 Swiss.zip")
+        self.lib.scan_downloads()
+        self.assertEqual(self.lib.scan_downloads(), [])
+        self.assertEqual(len(self.lib.list_staged()), 1)
+
+    def test_the_watcher_will_not_hand_over_what_a_sweep_took(self):
+        """Both routes can see the same file; it must be staged once."""
+        path = self._old_pack("ToLiss A321 Swiss.zip")
+        watcher = DownloadWatcher(self.downloads, self.lib._on_downloaded, since=0)
+        self.lib._watcher = watcher
+        self.lib.scan_downloads()
+        watcher.poll()
+        watcher.poll()
+        self.assertEqual(len(self.lib.list_staged()), 1)
+        self.assertNotIn(path, watcher.poll())
+
+    def test_a_sweep_takes_the_newest_first_and_stops_at_the_limit(self):
+        """A real downloads folder holds years of unrelated archives."""
+        import os
+
+        for index in range(4):
+            path = self._old_pack(f"pack{index}.zip")
+            stamp = time.time() - (100 * (index + 1))
+            os.utime(path, (stamp, stamp))
+        self.assertEqual(len(self.lib.scan_downloads(limit=2)), 2)
+        self.assertEqual(
+            sorted(s.label for s in self.lib.list_staged()), ["pack0.zip", "pack1.zip"]
+        )
+        # The rest are still there, and a second sweep works through them.
+        self.assertEqual(len(self.lib.scan_downloads(limit=2)), 2)
+
+    def test_a_restart_does_not_re_stage_what_was_already_installed(self):
+        """Otherwise every start offers to install the same paints again."""
+        self._old_pack("ToLiss A321 Swiss.zip")
+        self.assertEqual(len(self.lib.scan_downloads()), 1)
+
+        restarted = self.case.library()
+        restarted.config.downloads_dir = str(self.downloads)
+        self.assertEqual(restarted.scan_downloads(), [])
+
+    def test_a_new_file_reusing_an_old_name_is_taken(self):
+        """"pack(1).zip" aside, a browser will happily overwrite a name."""
+        path = self._old_pack("pack.zip")
+        self.lib.scan_downloads()
+
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("Another Paint/paint.png", PNG)
+            zf.writestr("Another Paint/extra.png", PNG)
+        past = time.time() - 30
+        os.utime(path, (past, past))
+        self.assertEqual(len(self.lib.scan_downloads()), 1)
+
+    def test_a_sweep_of_a_missing_folder_is_refused(self):
+        from liverymanager.actions import ActionError
+
+        self.lib.config.downloads_dir = str(self.downloads / "gone")
+        with self.assertRaises(ActionError):
+            self.lib.scan_downloads()
 
     def test_a_broken_archive_is_reported_and_not_staged(self):
         path = self.downloads / "evil.zip"

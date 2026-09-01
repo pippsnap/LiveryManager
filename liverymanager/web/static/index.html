@@ -98,9 +98,9 @@
       <button id="launch-btn" class="btn launch hidden" title="Start X-Plane 12">
         <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-play"/></svg>Fly
       </button>
-      <button id="downloads-btn" class="btn ghost" title="Find and install liveries">
-        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-download"/></svg>Get liveries
-        <span id="new-count" class="pill new hidden">0</span>
+      <button id="downloads-btn" class="btn ghost" title="Install downloaded liveries">
+        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-download"/></svg>Install
+        <span id="new-count" class="pill waiting hidden">0</span>
       </button>
       <button id="trash-btn" class="btn ghost" title="Deleted liveries">
         <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-trash"/></svg>
@@ -176,53 +176,38 @@
   </div>
 </div>
 
-<!-- ============================ DOWNLOADS PANEL ============================ -->
+<!-- ============================ INSTALL PANEL ============================ -->
 <div id="dl-modal" class="modal hidden">
   <div class="modal-card wide">
     <header>
-      <h2><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-download"/></svg>Get liveries</h2>
+      <h2><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-download"/></svg>Install liveries</h2>
       <div id="dl-readout" class="readout"></div>
-      <button id="dl-refresh" class="btn ghost small" title="Check the sources for new listings">
-        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>Check for new
+      <button id="dl-scan" class="btn ghost small" title="Unpack and install the archives already in your downloads folder">
+        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>Scan folder
       </button>
       <button class="btn ghost icon" data-close><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-close"/></svg></button>
     </header>
 
-    <!-- Install: a direct link, or the archive you already downloaded. -->
+    <!-- Two ways in: the folder your browser downloads to, and a file you hand over. -->
     <div class="dl-intake" id="dl-intake">
-      <div class="field-row">
-        <input id="dl-url" type="text" spellcheck="false" autocomplete="off"
-               placeholder="Paste a download link, or drop a .zip — or a saved forum thread page — on this panel">
-        <button id="dl-fetch" class="btn primary">Fetch</button>
-        <button id="dl-pick" class="btn">Choose file…</button>
-        <input id="dl-file" type="file" class="hidden" accept=".zip,.rar,.7z,.tar,.gz,.tgz,.html,.htm">
-      </div>
       <div class="watchbar" id="watchbar"></div>
-      <p class="hint" id="dl-intake-hint">
-        Direct links (Dropbox, Google Drive, MediaFire, a painter's own site) are fetched here.
-        x-plane.org can't be read by this app — open the thread in your browser, save it with
-        Ctrl+S, and drop the .html here to get every livery link in it.
+      <div class="field-row">
+        <input id="dl-folder" type="text" spellcheck="false" autocomplete="off"
+               placeholder="Path to the folder your browser downloads into">
+        <button id="dl-folder-save" class="btn">Use folder</button>
+        <button id="dl-pick" class="btn">Choose file…</button>
+        <input id="dl-file" type="file" class="hidden" accept=".zip,.rar,.7z,.tar,.gz,.tgz">
+      </div>
+      <p class="hint">
+        Download a paint from wherever you like. The moment the archive lands in
+        that folder it is unpacked, matched against your fleet and — when there is
+        no doubt which aeroplane it belongs to — installed. Anything less certain
+        waits below for you to say. You can also drop a <code>.zip</code> straight
+        onto this panel.
       </p>
     </div>
 
-    <div id="dl-thread" class="dl-thread hidden"></div>
     <div id="dl-staged" class="dl-staged"></div>
-
-    <div class="content-bar dl-bar">
-      <div class="search-wrap small">
-        <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-search"/></svg>
-        <input id="dl-search" type="search" placeholder="Search the catalogue" autocomplete="off">
-      </div>
-      <div class="content-bar-actions">
-        <div id="dl-count" class="readout"></div>
-        <div class="segment" id="dl-scope">
-          <button class="chip active" data-owned="1">My fleet</button>
-          <button class="chip" data-owned="0">Everything</button>
-        </div>
-      </div>
-    </div>
-
-    <div id="dl-list" class="dl-list"></div>
   </div>
 </div>
 

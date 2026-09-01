@@ -12,7 +12,7 @@ from pathlib import Path
 
 from liverymanager import actions
 from liverymanager.actions import ActionError
-from liverymanager.staging import rank_aircraft
+from liverymanager.staging import rank_aircraft, safe_filename
 
 from .support import InstallTestCase
 
@@ -162,3 +162,75 @@ class AircraftMatchingTests(InstallTestCase):
 
     def test_generic_words_alone_do_not_match(self):
         self.assertIsNone(self._best("livery pack for xp12 v2 final"))
+
+    def test_a_manufacturer_name_alone_does_not_match(self):
+        """"China Airlines Boeing 787-9" must not match a 737 on "Boeing"."""
+        self.assertIsNone(self._best("China Airlines Boeing 787-9 Magknight"))
+
+    def test_an_airline_name_alone_does_not_match(self):
+        self.assertIsNone(self._best("Air France cargo international"))
+
+
+class MatcherRegressionTests(InstallTestCase):
+    """Cases from real livery packs that the matcher once got wrong."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.library_data = self.library().get()
+
+    def _best(self, text: str):
+        ranked = rank_aircraft(text, self.library_data)
+        return ranked[0]["aircraft_name"] if ranked else None
+
+    def test_a_short_number_is_not_a_type(self):
+        """"787-10" yields "10"; that must not match an ASK 21 or an RV-10."""
+        self.assertIsNone(self._best("China Airlines Boeing 787-9 & 787-10 Magknight"))
+
+    def test_a_different_type_from_the_same_developer_does_not_match(self):
+        """The fixture has a ToLiss A321; an A320neo pack is not for it."""
+        self.assertIsNone(self._best("Dart Airlines Livery for the ToLiss A320NEO"))
+
+    def test_the_matching_type_from_that_developer_still_matches(self):
+        self.assertIn("A321", self._best("Dart Airlines Livery for the ToLiss A321"))
+
+    def test_the_icon_file_names_the_airframe(self):
+        """"ITA (EI-HJN)" names no aeroplane; A330-900_icon11.png does."""
+        from liverymanager.staging import icon_hints
+
+        pack = Path(self._tmp.name) / "pack"
+        (pack / "ITA (EI-HJN)").mkdir(parents=True)
+        for name in ("A330-900_icon11.png", "A330-900_StdDef_icon11.png",
+                     "A330-900_XP11_icon11_thumb.png"):
+            (pack / "ITA (EI-HJN)" / name).write_bytes(b"x")
+        self.assertEqual(icon_hints(pack), "a330-900")
+
+    def test_the_acf_stem_beats_a_similar_aircraft(self):
+        """The real miss: an A330-900 pack matching a Laminar A330-300.
+
+        The fixture's A321 add-on ships "a321.acf"; a pack whose icon names
+        "a321" must land there rather than on a same-family neighbour.
+        """
+        ranked = rank_aircraft("ITA EI-HJN a321", self.library_data)
+        self.assertIn("A321", ranked[0]["aircraft_name"])
+        self.assertIn("a321", ranked[0]["matched"])
+
+    def test_variant_qualifiers_are_stripped_from_acf_names(self):
+        from liverymanager.staging import normalise_airframe
+
+        for raw in ("A330-900_XP11_StdDef", "A330-900_StdDef", "A330-900_XP11", "A330-900"):
+            self.assertEqual(normalise_airframe(raw), "a330-900")
+
+
+class SafeFilenameTests(InstallTestCase):
+    """A name handed in from outside must never be able to be a path."""
+
+    def test_strips_directories(self):
+        self.assertEqual(safe_filename("../../etc/passwd"), "passwd")
+        self.assertEqual(safe_filename("C:\\windows\\evil.zip"), "evil.zip")
+
+    def test_falls_back_when_empty(self):
+        self.assertEqual(safe_filename("..."), "livery.zip")
+        self.assertEqual(safe_filename(""), "livery.zip")
+
+    def test_removes_illegal_characters(self):
+        self.assertEqual(safe_filename("pa:i*nt?.zip"), "pa_i_nt_.zip")

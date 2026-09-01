@@ -7,18 +7,43 @@ the threaded HTTP server to handle overlapping requests.
 
 from __future__ import annotations
 
+import json
 import threading
 
 from . import actions
 from .actions import ActionError, ActionResult
-from .config import Config
+from .config import Config, data_dir
 from .models import Aircraft, Library, Livery
 from .scanner import scan
 from pathlib import Path
 
-from .catalogue import Catalogue
-from .staging import Staged, StagingArea, StagingError, rank_aircraft
+from .staging import Staged, StagingArea, StagingError
 from .xplane import Validation, detect_installs, validate
+
+
+def _seen_path() -> Path:
+    """Downloads already dealt with, remembered across runs.
+
+    Without this every restart re-unpacks the whole downloads folder and
+    offers to install paints that are already installed. Only files this app
+    took are listed; the folder itself is never indexed.
+    """
+    return data_dir() / "downloads-seen.json"
+
+
+def _load_seen() -> dict[str, list]:
+    try:
+        raw = json.loads(_seen_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+#: How many archives one sweep of the downloads folder will take. A real one
+#: holds years of unrelated zips, and unpacking all of them would tie up the
+#: request for minutes and fill the cache. The newest are taken first, so
+#: pressing Scan again works through the rest.
+SWEEP_LIMIT = 20
 
 
 class LiveryLibrary:
@@ -29,14 +54,11 @@ class LiveryLibrary:
         self._library: Library | None = None
         self._lock = threading.RLock()
         self.staging = StagingArea()
-        self._catalogue: Catalogue | None = None
         #: Packs that have been unpacked but not yet installed, by staged id.
         self._staged: dict[str, Staged] = {}
-        #: The last forum page imported, kept so a page reload does not lose it.
-        self._thread: dict | None = None
-        #: The aircraft the user was last looking for, used to match a download
-        #: that arrives with a name that says nothing useful.
-        self._intent: str | None = None
+        #: Archives already taken from the downloads folder, by path, so
+        #: neither a sweep nor a restart stages the same file twice.
+        self._taken: dict[str, list] = _load_seen()
         self._watcher = None
         #: Filled by the watcher so the UI can announce what turned up.
         self.watch_events: list[dict] = []
@@ -115,60 +137,7 @@ class LiveryLibrary:
             self.refresh()
             return result
 
-    # --- finding liveries to download ----------------------------------------
-
-    @property
-    def catalogue(self) -> Catalogue:
-        """Loaded on first use: reading the index costs nothing until asked."""
-        if self._catalogue is None:
-            self._catalogue = Catalogue()
-        return self._catalogue
-
-    def refresh_catalogue(self, full: bool = False, limit: int = 200, progress=None):
-        with self._lock:
-            return self.catalogue.refresh(limit=limit, full=full, progress=progress)
-
-    def browse(self, query: str = "", owned_only: bool = True, limit: int = 100):
-        """Search the catalogue, ranked against the aircraft actually owned."""
-        return self.catalogue.search(
-            query, library=self.get() if self.configured else None,
-            owned_only=owned_only, limit=limit,
-        )
-
-    def import_thread(self, path, page_url: str = "") -> dict:
-        """Turn a saved forum page into a list of livery links.
-
-        The links are not fetched here. They are returned for the user to pick
-        from, because a thread holds a hundred paints for one aeroplane and
-        almost none of them are the one they want.
-        """
-        from .sources import forumthread
-
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-        links = forumthread.parse_thread(text, page_url)
-        # The thread names the aeroplane; the individual links do not.
-        subject = forumthread.thread_subject(text) or Path(path).stem
-        if not links:
-            raise ActionError(
-                "No livery download links found on that page. Save the thread itself "
-                "(Ctrl+S) rather than a link to it."
-            )
-        library = self.get() if self.configured else None
-        rows = []
-        for link in links:
-            if library is not None:
-                link.matches = rank_aircraft(f"{subject} {link.title}", library)
-            row = link.to_dict()
-            row["browser_only"] = forumthread.is_browser_only(link.url)
-            rows.append(row)
-        self._thread = {"links": rows, "count": len(rows), "subject": subject}
-        return {"thread": self._thread}
-
     # --- watching the downloads folder ---------------------------------------
-
-    def set_intent(self, aircraft_id: str | None) -> None:
-        """Remember which aircraft the user just went shopping for."""
-        self._intent = aircraft_id or None
 
     def downloads_dir(self):
         from .watcher import default_downloads_dir
@@ -181,7 +150,12 @@ class LiveryLibrary:
         return self._watcher is not None
 
     def adopt_staged(self) -> int:
-        """Pick up packs an earlier run left in staging. Returns how many."""
+        """Pick up packs an earlier run left in staging. Returns how many.
+
+        Packs nobody ever installed are dropped here rather than on a timer;
+        this runs at startup, which is the only moment none of them are in use.
+        """
+        self.staging.cleanup()
         try:
             found = self.staging.restore(self.get() if self.configured else None)
         except ActionError:
@@ -209,28 +183,80 @@ class LiveryLibrary:
             self._watcher.stop()
             self._watcher = None
 
-    def _on_downloaded(self, path) -> None:
-        """A finished archive appeared in the downloads folder."""
+    def scan_downloads(self, limit: int = SWEEP_LIMIT) -> list[Staged]:
+        """Stage every archive already sitting in the downloads folder.
+
+        The watcher reports only what arrives while the app is running, which
+        leaves anything downloaded beforehand invisible. This is the user
+        pointing at those files, so it reads the whole folder - and nothing
+        reads it unless they ask.
+        """
+        from .watcher import settled_archives
+
+        folder = self.downloads_dir()
+        if folder is None or not folder.is_dir():
+            raise ActionError("No downloads folder to scan - choose one first.")
+        found, taken = [], 0
+        for path in settled_archives(folder):
+            if self._already_taken(path):
+                continue
+            if taken >= limit:
+                break
+            # The poller must not hand over what this sweep is taking.
+            if self._watcher is not None:
+                self._watcher.mark_handled(path)
+            taken += 1
+            staged = self._on_downloaded(path)
+            if staged is not None:
+                found.append(staged)
+        return found
+
+    def _already_taken(self, path: Path) -> bool:
+        """Whether this exact file has been through here before.
+
+        Size and time are part of it: a browser that saves a second, different
+        download under a name it has used before is a new file, not this one.
+        """
+        record = self._taken.get(str(path))
+        if record is None:
+            return False
+        try:
+            stat = path.stat()
+        except OSError:
+            return True
+        return record == [int(stat.st_mtime), stat.st_size]
+
+    def _remember_taken(self, path: Path) -> None:
+        try:
+            stat = path.stat()
+        except OSError:
+            return
+        self._taken[str(path)] = [int(stat.st_mtime), stat.st_size]
+        # Drop what has been deleted from the folder since, so the list stays
+        # the size of a downloads folder rather than growing forever.
+        self._taken = {p: r for p, r in self._taken.items() if Path(p).exists()}
+        try:
+            target = _seen_path()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self._taken, indent=1), encoding="utf-8")
+            tmp.replace(target)
+        except OSError:
+            pass  # remembering is an optimisation, not a requirement
+
+    def _on_downloaded(self, path) -> Staged | None:
+        """A finished archive turned up in the downloads folder.
+
+        The single funnel for both ways one arrives - the watcher noticing it
+        and the user asking for a sweep - so what is staged, what is installed
+        without asking, and what the user is told is decided in one place.
+        """
+        self._remember_taken(Path(path))
         try:
             staged = self.stage_file(path)
         except Exception as exc:
             self.watch_events.append({"file": Path(path).name, "error": str(exc)})
-            return
-
-        # An explicit "find liveries for this aircraft" beats guessing from a
-        # file name, which is often just a registration.
-        if self._intent and not any(m["aircraft_id"] == self._intent for m in staged.matches):
-            try:
-                aircraft = self.aircraft(self._intent)
-                staged.matches.insert(0, {
-                    "aircraft_id": aircraft.id,
-                    "aircraft_name": aircraft.name,
-                    "developer": aircraft.developer,
-                    "score": 99.0,
-                    "matched": ["you were browsing for this aircraft"],
-                })
-            except ActionError:
-                self._intent = None
+            return None
 
         self.staging.remember(staged)
 
@@ -242,6 +268,7 @@ class LiveryLibrary:
             except (ActionError, StagingError) as exc:
                 event["error"] = str(exc)
         self.watch_events.append(event)
+        return staged
 
     @staticmethod
     def _certain(staged: Staged) -> bool:
@@ -269,18 +296,6 @@ class LiveryLibrary:
         events, self.watch_events = self.watch_events, []
         return events
 
-    def thread(self) -> dict | None:
-        return self._thread
-
-    def clear_thread(self) -> None:
-        self._thread = None
-
-    def listing(self, listing_id: str):
-        found = self.catalogue.listings.get(listing_id)
-        if found is None:
-            raise ActionError("That listing is not in the catalogue any more.")
-        return found
-
     # --- installing new liveries ---------------------------------------------
 
     def aircraft(self, aircraft_id: str) -> Aircraft:
@@ -292,13 +307,6 @@ class LiveryLibrary:
     def stage_file(self, path) -> Staged:
         """Unpack a local archive and hold it until the user confirms."""
         staged = self.staging.add_from_file(path, library=self.get())
-        with self._lock:
-            self._staged[staged.id] = staged
-        return staged
-
-    def stage_url(self, url: str, progress=None) -> Staged:
-        """Download an archive and hold it until the user confirms."""
-        staged = self.staging.add_from_url(url, library=self.get(), progress=progress)
         with self._lock:
             self._staged[staged.id] = staged
         return staged

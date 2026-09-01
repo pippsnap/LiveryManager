@@ -3,12 +3,12 @@
 A pack goes through four steps, and nothing touches the X-Plane folder until
 the last one:
 
-    fetch/copy  ->  extract  ->  identify + match  ->  install
+    copy  ->  extract  ->  identify + match  ->  install
 
 Everything before the install lives under the cache directory, so a pack that
 turns out to be broken, misidentified or unwanted is thrown away by deleting a
 folder. That is also what makes the risky part testable offline: the whole
-pipeline runs against a local file with no network involved.
+pipeline runs against a local file, which is the only kind there is.
 
 Matching a pack to an aircraft is a guess and is presented as one. X-Plane
 aircraft have no stable identifier, so the ranking here is a token overlap
@@ -22,10 +22,11 @@ import json
 import re
 import shutil
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import archive, download
+from . import archive
 from .config import cache_dir
 from .models import Aircraft, Library, make_id
 
@@ -52,6 +53,31 @@ _GENERIC_MAKERS = {
 
 class StagingError(Exception):
     """A staged pack that cannot be produced or found."""
+
+
+#: Characters no filesystem this app runs on will take in a name.
+_UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def safe_filename(candidate: str, fallback: str = "livery.zip") -> str:
+    """Reduce a name supplied from outside to something that cannot be a path.
+
+    Everything before the last separator is thrown away rather than cleaned:
+    the name only has to identify a file in a folder we just created.
+    """
+    name = candidate.replace("\\", "/").rsplit("/", 1)[-1]
+    name = urllib.parse.unquote(name)
+    name = _UNSAFE_FILENAME.sub("_", name).strip().strip(".")
+    if not name or name in {".", ".."}:
+        return fallback
+    return name[:120]
+
+
+def intake_dir() -> Path:
+    """Where an archive handed to the app waits until it has been unpacked."""
+    path = cache_dir() / "intake"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 @dataclass
@@ -326,18 +352,6 @@ class StagingArea:
         self.remember(staged)
         return staged
 
-    def add_from_url(self, url: str, library: Library | None = None, progress=None) -> Staged:
-        """Download an archive and stage it. Raises DownloadError on refusal."""
-        got = download.fetch(url, progress=progress)
-        try:
-            staged = self.add_from_file(got.path, library=library, source_url=url)
-        finally:
-            # The archive itself is no longer needed once it is unpacked; the
-            # staging folder holds the files that will actually be installed.
-            shutil.rmtree(got.path.parent, ignore_errors=True)
-        staged.label = got.filename
-        return staged
-
     def restore(self, library: Library | None = None) -> list[Staged]:
         """Re-adopt packs left in staging by an earlier run.
 
@@ -401,4 +415,11 @@ def _clean_stem(path: Path) -> str:
     return stem or "Livery"
 
 
-__all__ = ["Staged", "StagingArea", "StagingError", "rank_aircraft"]
+__all__ = [
+    "Staged",
+    "StagingArea",
+    "StagingError",
+    "intake_dir",
+    "rank_aircraft",
+    "safe_filename",
+]
