@@ -585,18 +585,26 @@ input:focus, .select:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px va
 .statusbar .v { color: var(--text-2); text-transform: none; letter-spacing: .03em; }
 .statusbar .v.path { max-width: 52ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---------- drawer ---------- */
+/* ---------- detail panel ---------- */
 
 .scrim { position: fixed; inset: 0; background: #02040799; backdrop-filter: blur(1.5px); z-index: 40; }
 .drawer {
-  position: fixed; top: 0; right: 0; bottom: 0; width: min(430px, 100%);
+  position: fixed; top: 50%; left: 50%;
+  /* the centring transform has to be repeated in every keyframe below,
+     otherwise the animation drops it and the panel jumps to the corner. */
+  transform: translate(-50%, -50%);
+  width: min(560px, calc(100vw - 40px)); max-height: min(86vh, 880px);
   background: var(--panel);
-  border-left: 1px solid var(--line-bright);
+  border: 1px solid var(--line-bright);
+  border-radius: var(--r-lg);
   z-index: 50; overflow-y: auto;
-  box-shadow: -24px 0 60px #000000b0;
-  animation: slide .17s cubic-bezier(.2, .7, .3, 1);
+  box-shadow: var(--shadow), 0 34px 90px #000000b0;
+  animation: pop .17s cubic-bezier(.2, .7, .3, 1);
 }
-@keyframes slide { from { transform: translateX(30px); } to { transform: none; } }
+@keyframes pop {
+  from { transform: translate(-50%, -50%) scale(.975); opacity: 0; }
+  to { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+}
 
 .drawer-head { position: relative; border-bottom: 1px solid var(--line); }
 .drawer-head .hero { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; background: #04070a; }
@@ -617,8 +625,9 @@ input:focus, .select:focus { border-color: var(--cyan); box-shadow: 0 0 0 3px va
   color: var(--cyan); margin-top: 5px;
 }
 
-.drawer-body { padding: 0 0 24px; }
+.drawer-body { padding: 0 0 8px; }
 .drawer-section { padding: 16px; border-bottom: 1px solid var(--line-soft); }
+.drawer-section:last-child { border-bottom: 0; }
 .drawer-section > h3 { margin: 0 0 11px; display: flex; align-items: center; gap: 7px; }
 .drawer-section > h3::after { content: ""; flex: 1; height: 1px; background: var(--line-soft); }
 
