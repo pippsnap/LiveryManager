@@ -36,7 +36,7 @@ class ApiTests(InstallTestCase):
     def test_library_payload_is_json_serialisable(self):
         payload = self.api.library_data({})
         json.dumps(payload)  # would raise on a Path slipping through
-        self.assertEqual(payload["library"]["stats"]["liveries"], 5)
+        self.assertEqual(payload["library"]["stats"]["liveries"], 6)
 
     def test_setup_rejects_a_folder_that_is_not_xplane(self):
         with self.assertRaises(ActionError):
@@ -111,7 +111,7 @@ class HttpTests(InstallTestCase):
     def test_api_accepts_the_token(self):
         with self.get("/api/library", self.token) as response:
             payload = json.loads(response.read())
-        self.assertEqual(payload["library"]["stats"]["liveries"], 5)
+        self.assertEqual(payload["library"]["stats"]["liveries"], 6)
 
     def test_wrong_token_is_rejected(self):
         self.assertEqual(self.status("/api/library", "not-the-token"), 403)

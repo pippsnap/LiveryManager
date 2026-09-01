@@ -47,7 +47,7 @@ class ScanTests(InstallTestCase):
 
     def test_counts_liveries_per_aircraft(self):
         self.assertEqual(len(self.aircraft("Cessna Skyhawk").liveries), 3)
-        self.assertEqual(len(self.aircraft("ToLiSs A321 Hi Def").liveries), 2)
+        self.assertEqual(len(self.aircraft("ToLiSs A321 Hi Def").liveries), 3)
         self.assertEqual(len(self.aircraft("ASK 21").liveries), 0)
 
     def test_aircraft_without_liveries_folder_is_flagged(self):
@@ -83,14 +83,22 @@ class ScanTests(InstallTestCase):
         self.assertIn("archive", joined)
         self.assertIn("No texture files", joined)
 
+    def test_preview_matches_the_airframe_not_whatever_sorts_first(self):
+        # a319_icon11.png sorts first and is a different aeroplane; the a321
+        # icon wins despite its _StdDef qualifier, which is only a detail level.
+        livery = next(
+            lv for lv in self.aircraft("ToLiSs A321 Hi Def").liveries if lv.name == "[IAE] Air France"
+        )
+        self.assertEqual(livery.preview.name, "a321_StdDef_icon11.png")
+
     def test_picks_a_preview_image(self):
         blue = next(lv for lv in self.lib.liveries if lv.name == "Blue Stripes")
         self.assertIsNotNone(blue.preview)
 
     def test_everything_starts_enabled(self):
         stats = self.lib.stats()
-        self.assertEqual(stats["liveries"], 5)
-        self.assertEqual(stats["enabled"], 5)
+        self.assertEqual(stats["liveries"], 6)
+        self.assertEqual(stats["enabled"], 6)
         self.assertEqual(stats["disabled"], 0)
 
     def test_ids_are_stable_between_scans(self):

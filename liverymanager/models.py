@@ -94,6 +94,8 @@ class Aircraft:
     author: str | None = None
     description: str | None = None
     acf_files: list[str] = field(default_factory=list)
+    #: Stem of the .acf the metadata came from, used to pick the matching icon.
+    primary_acf_stem: str = ""
     liveries: list[Livery] = field(default_factory=list)
     liveries_dir: Path | None = None
     issues: list[str] = field(default_factory=list)

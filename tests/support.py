@@ -76,6 +76,18 @@ def make_install(root: Path) -> Path:
     )
     write_livery(toliss / "liveries" / "Broken Pack", textures=0, extra={"livery.zip": b"PK\x03\x04junk"})
 
+    # One folder can hold several airframes, and a livery ships a picker icon
+    # per airframe it covers. The a319 icon sorts first and is the wrong plane;
+    # the _StdDef qualifier must not stop a321's icon from being recognised.
+    write_livery(
+        toliss / "liveries" / "[IAE] Air France",
+        textures=0,
+        extra={
+            "a319_icon11.png": b"\x89PNG\r\n\x1a\n" + b"3" * 256,
+            "a321_StdDef_icon11.png": b"\x89PNG\r\n\x1a\n" + b"S" * 256,
+        },
+    )
+
     # An aircraft with no liveries folder at all.
     glider = root / "Aircraft" / "Laminar Research" / "Schleicher ASK 21"
     write_acf(glider / "ASK21.acf", "ASK 21", "AS21")

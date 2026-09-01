@@ -133,6 +133,60 @@ a321_XP11_StdDef.acf
 prefers the shortest plain name. Reading the wrong one gives the wrong
 aircraft name.
 
+**"Hi Def" and "Std Def" are variants of one aircraft, not two aircraft.**
+ToLiss ships four `.acf` files per folder and gives each its own `_name`:
+
+| File | `acf/_name` |
+| --- | --- |
+| `a319.acf` | `ToLiSs A319 Hi Def` |
+| `a319_StdDef.acf` | `ToLiSs A319 Std Def` |
+| `a319_XP11.acf` | `ToLiSs A319 XP11 Hi Def` |
+| `a319_XP11_StdDef.acf` | `ToLiSs A319 XP11 Std Def` |
+
+Hi Def carries higher-resolution cockpit textures and PBR panel materials; Std
+Def exists to buy back framerate on weaker hardware. The difference is entirely
+in the aircraft's own textures.
+
+**The liveries are shared.** There is one `liveries/` folder per aircraft
+folder, so every variant sees exactly the same paints — verified on the
+reference install, where `ToLissA319_V1p12p1/liveries/` holds one set of
+`objects/*.png` and no per-variant texture folders. Nothing needs to be
+deduplicated or switched between: one aircraft folder is one entry, and that
+entry's liveries serve all four variants.
+
+The one thing that *is* per-variant is the aircraft-picker icon. A livery ships
+one per `.acf`:
+
+```
+[CFM] Airbus House Livery (by Christoph_T)/
+├── a319_icon11.png              <- belongs to a319.acf
+├── a319_icon11_thumb.png
+├── a319_StdDef_icon11.png       <- belongs to a319_StdDef.acf
+├── a319_StdDef_icon11_thumb.png
+└── objects/                     <- the actual paint, shared by all variants
+```
+
+This matters more than it looks, because **one folder can hold several
+airframes**. The FlightFactor 757 ships `757-200`, `757-300`, `757-RF` and
+`757-c32` `.acf` files, and each livery ships an icon for every airframe it
+covers. Of the 51 multi-icon liveries in the reference install, 32 span
+genuinely different airframes rather than mere variants. Taking whichever name
+sorts first shows a 757-200 for the 757-RF, a G1000 for the plain Cessna 172
+and a mariner for the plain R22.
+
+`_find_preview` therefore prefers an icon whose **airframe** matches the
+primary `.acf`. The `_xp11` / `_xp12` / `_StdDef` / `_lo` qualifiers are
+stripped before comparing, because they are the same aeroplane — and because
+matching them strictly is actively worse: FlightFactor burn an "X-Plane 12 /
+FlightFactor" watermark into their `_xp12` icons while the `_xp11` renders of
+the same paint are clean. When a livery ships no icon for the aircraft's own
+airframe, the sorted fallback still applies, which is right: it shows the paint
+that is actually there.
+
+Because the variant suffix describes a rendering option rather than an
+aeroplane, the UI strips it for display: showing "A319 Hi Def" in a list of
+folders implies a "A319 Std Def" entry that does not, and cannot, exist.
+
 ## Liveries
 
 A livery is **a folder inside `<aircraft>/liveries/`**. Its files override the

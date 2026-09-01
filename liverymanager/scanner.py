@@ -101,7 +101,37 @@ def pick_primary_acf(acf_files: list[Path]) -> Path | None:
     return sorted(acf_files, key=rank)[0]
 
 
-def _find_preview(root: Path, top_level: list[Path], nested: list[Path]) -> Path | None:
+#: Suffixes that mark a rendering variant of one airframe rather than a
+#: different aircraft: sim version, texture detail level. Stripping them lets
+#: "757-RF_xp11" and "757-RF_xp12" be recognised as the same aeroplane.
+_ACF_QUALIFIERS = re.compile(r"(_xp1[012]|_stddef|_hidef|_lo)+$", re.I)
+
+
+def _airframe(stem: str) -> str:
+    previous = ""
+    while previous != stem:
+        previous = stem
+        stem = _ACF_QUALIFIERS.sub("", stem)
+    return stem.lower()
+
+
+def _find_preview(root: Path, top_level: list[Path], nested: list[Path],
+                  primary_stem: str = "") -> Path | None:
+    # One folder can hold several airframes - the FlightFactor 757 ships
+    # 757-200, 757-300, 757-RF and 757-c32 - and a livery ships an icon per
+    # variant it covers. Taking whichever sorts first shows a 757-200 for the
+    # 757-RF, so prefer an icon for the airframe the name was read from.
+    # Sim version and detail level are deliberately ignored when matching:
+    # they are the same aeroplane, and some packs brand only one of them.
+    if primary_stem:
+        target = _airframe(primary_stem)
+        for suffix in ("_icon11.png", "_icon11_thumb.png"):
+            matches = sorted(
+                p for p in top_level
+                if p.name.lower().endswith(suffix) and _airframe(p.name[: -len(suffix)]) == target
+            )
+            if matches:
+                return matches[0]
     for pattern in _PREVIEW_PATTERNS:
         matches = sorted(p for p in top_level if p.match(pattern))
         if matches:
@@ -189,7 +219,7 @@ def scan_livery(path: Path, aircraft: Aircraft, enabled: bool) -> Livery:
         texture_count=textures,
         modified=modified or path.stat().st_mtime if path.exists() else modified,
         has_objects=has_objects,
-        preview=_find_preview(path, top_level, nested),
+        preview=_find_preview(path, top_level, nested, aircraft.primary_acf_stem),
         notes=sorted(notes),
         author=author_match.group(1).strip() if author_match else None,
         tags=tags,
@@ -226,6 +256,7 @@ def scan_aircraft(path: Path, publisher: str, disabled_dir_name: str) -> Aircraf
         author=props.get("_author"),
         description=props.get("_descrip"),
         acf_files=[p.name for p in acf_files],
+        primary_acf_stem=primary.stem if primary else "",
     )
 
     liveries_dir = next(

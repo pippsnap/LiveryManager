@@ -88,7 +88,7 @@ class ToggleTests(InstallTestCase):
     def test_disabled_liveries_are_still_listed(self):
         self.lib.set_enabled(self.livery("Blue Stripes").id, False)
         stats = self.lib.get().stats()
-        self.assertEqual(stats["liveries"], 5)
+        self.assertEqual(stats["liveries"], 6)
         self.assertEqual(stats["disabled"], 1)
 
 
@@ -129,7 +129,7 @@ class TrashTests(InstallTestCase):
         self.lib.delete(self.livery("Blue Stripes").id)
 
         self.assertFalse(original.exists())
-        self.assertEqual(self.lib.get().stats()["liveries"], 4)
+        self.assertEqual(self.lib.get().stats()["liveries"], 5)
         entries = self.lib.trash()
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["name"], "Blue Stripes")
@@ -141,7 +141,7 @@ class TrashTests(InstallTestCase):
 
         self.assertTrue(original.is_dir())
         self.assertEqual(self.lib.trash(), [])
-        self.assertEqual(self.lib.get().stats()["liveries"], 5)
+        self.assertEqual(self.lib.get().stats()["liveries"], 6)
 
     def test_restored_files_survive_the_trip(self):
         before = sorted(p.name for p in self.livery("Blue Stripes").path.iterdir())
