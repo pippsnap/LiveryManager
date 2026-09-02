@@ -752,7 +752,68 @@ const fmt = {
   },
   // no timezone database here — longitude/15 is the classic seatback approximation
   localAt: (utcSec, lon) => fmt.hhmm(utcSec + Math.round(lon / 15) * 3600),
+  duration: (sec) => {
+    if (!isFinite(sec) || sec < 0) return '—';
+    const min = Math.round(sec / 60);
+    return `${Math.floor(min / 60)} h ${min % 60} min`;
+  },
 };
+
+const DAY = 86400 * 1000;
+
+function simDate(s, utcSec = s.zuluSec) {
+  if (s.dateDays == null || utcSec == null) return null;
+  // X-Plane reports the day-of-year offset used by the globe clock above.
+  return new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1 + s.dateDays) + utcSec * 1000);
+}
+
+function arrivalLocal(s, ete, lon) {
+  const now = simDate(s);
+  if (!now || !isFinite(ete)) return null;
+  const offset = Math.round(lon / 15) * 3600 * 1000;
+  const hereOffset = Math.round((s.lon ?? lon) / 15) * 3600 * 1000;
+  const arrival = new Date(now.getTime() + ete * 3600 * 1000 + offset);
+  const here = new Date(now.getTime() + hereOffset);
+  const dayRoll = Math.round((Date.UTC(arrival.getUTCFullYear(), arrival.getUTCMonth(), arrival.getUTCDate())
+    - Date.UTC(here.getUTCFullYear(), here.getUTCMonth(), here.getUTCDate())) / DAY);
+  const time = `${String(arrival.getUTCHours()).padStart(2, '0')}:${String(arrival.getUTCMinutes()).padStart(2, '0')}`;
+  const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][arrival.getUTCDay()];
+  return `${time} ${weekday}${dayRoll ? ` (${dayRoll > 0 ? '+' : ''}${dayRoll})` : ''}`;
+}
+
+// NOAA's compact sunrise equation. It is sufficient for a cabin display and
+// uses the same simulator date/time that positions the map's terminator.
+function sunCountdown(s) {
+  const now = simDate(s);
+  if (!now || s.lat == null || s.lon == null || Math.abs(s.lat) > 66.5) return '—';
+  const event = (sunrise, dayOffset = 0) => {
+    const date = new Date(now.getTime() + dayOffset * DAY);
+    const n = Math.floor((Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+      - Date.UTC(date.getUTCFullYear(), 0, 0)) / DAY);
+    const lngHour = s.lon / 15;
+    const t = n + ((sunrise ? 6 : 18) - lngHour) / 24;
+    const m = (0.9856 * t) - 3.289;
+    let l = m + 1.916 * Math.sin(m * rad) + 0.020 * Math.sin(2 * m * rad) + 282.634;
+    l = (l + 360) % 360;
+    let ra = Math.atan(0.91764 * Math.tan(l * rad)) * deg;
+    ra = (ra + 360) % 360;
+    ra += Math.round((l - ra) / 90) * 90;
+    ra /= 15;
+    const sinDec = 0.39782 * Math.sin(l * rad);
+    const cosDec = Math.cos(Math.asin(sinDec));
+    const cosH = (Math.cos(90.833 * rad) - sinDec * Math.sin(s.lat * rad)) / (cosDec * Math.cos(s.lat * rad));
+    if (cosH < -1 || cosH > 1) return null;
+    const h = (sunrise ? 360 - Math.acos(cosH) * deg : Math.acos(cosH) * deg) / 15;
+    const utc = (h + ra - 0.06571 * t - 6.622 - lngHour + 24) % 24;
+    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) + utc * 3600 * 1000;
+  };
+  const candidates = [['Sunrise', event(true)], ['Sunset', event(false)],
+    ['Sunrise', event(true, 1)], ['Sunset', event(false, 1)]]
+    .filter(([, time]) => time != null && time > now.getTime());
+  if (!candidates.length) return '—';
+  const [name, time] = candidates.sort((a, b) => a[1] - b[1])[0];
+  return `${name} in ${fmt.duration((time - now.getTime()) / 1000)}`;
+}
 
 function paint() {
   const s = sim;
@@ -763,18 +824,31 @@ function paint() {
   const toGo = planPos ? planPos.toGoNm
     : (destAp && s.lat != null ? greatCircleNm({ lat: s.lat, lon: s.lon }, destAp) : null);
   const ete = toGo != null && s.gsKt > 40 ? toGo / s.gsKt : null;
+  const flown = planPos ? planPos.flownNm
+    : (totalNm > 0 && toGo != null ? Math.max(0, totalNm - toGo) : null);
+  const mach = s.oatC == null || s.tasKt == null || s.tasKt <= 0 || s.oatC <= -273.15 ? null
+    : (s.tasKt * 0.514444) / (20.0468 * Math.sqrt(s.oatC + 273.15));
+  // Wind headings describe where the wind comes from. Resolve that vector
+  // along the aircraft's track: positive is a tailwind.
+  const windComponent = s.windKt == null || s.windDir == null ? null
+    : -s.windKt * Math.cos((s.windDir - s.track) * rad);
 
   $('fAlt').textContent = fmt.int(s.altFt);
   $('fGs').textContent = fmt.int(s.gsKt);
+  $('fMach').textContent = mach == null || !isFinite(mach) ? '—' : mach.toFixed(2);
   $('fOat').textContent = s.oatC == null ? '—' : Math.round(s.oatC);
   $('fEte').textContent = fmt.hm(ete);
 
   $('fDist').textContent = toGo == null ? '—' : `${fmt.int(toGo)} nm`;
+  $('fFlown').textContent = flown == null ? '—' : `${fmt.int(flown)} nm`;
   $('fTrk').textContent = `${String(Math.round(s.track)).padStart(3, '0')}°`;
-  $('fWind').textContent = s.windKt == null ? '—'
-    : `${String(Math.round(s.windDir ?? 0)).padStart(3, '0')}° / ${Math.round(s.windKt)} kt`;
-  $('fEta').textContent = (ete != null && destAp && s.zuluSec != null)
-    ? fmt.localAt(s.zuluSec + ete * 3600, destAp.lon) : '—';
+  $('fWind').textContent = windComponent == null ? '—'
+    : `${windComponent >= 0 ? 'Tailwind' : 'Headwind'} ${Math.round(Math.abs(windComponent))} kt`;
+  $('fEta').textContent = (ete != null && destAp) ? arrivalLocal(s, ete, destAp.lon)
+    ?? fmt.localAt(s.zuluSec + ete * 3600, destAp.lon) : '—';
+  $('fLocal').textContent = s.lon == null ? '—' : fmt.localAt(s.zuluSec, s.lon);
+  $('fSun').textContent = sunCountdown(s);
+  $('fElapsed').textContent = fmt.duration(s.flightTimeSec);
   $('fUtc').textContent = fmt.hhmm(s.zuluSec);
 
   if (planPos?.next) {

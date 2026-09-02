@@ -173,7 +173,7 @@ html, body {
 }
 
 .primary {
-  display: grid; grid-template-columns: repeat(4, 1fr);
+  display: grid; grid-template-columns: repeat(5, 1fr);
   gap: clamp(10px, 2vw, 40px);
 }
 .field {
@@ -321,7 +321,7 @@ html, body {
   }
   .views button { padding: 8px 12px; }
   .views button::before { display: none; }
-  .secondary span:nth-child(n+4) { display: none; }
+  .secondary span:nth-child(n+5) { display: none; }
   .tail-plate { display: none; }
   .sheet .inputs { grid-template-columns: 1fr; }
 }

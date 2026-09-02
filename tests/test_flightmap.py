@@ -182,6 +182,11 @@ class SimLinkTests(InstallTestCase):
         self.assertAlmostEqual(state["altFt"], 10000.0, places=0)
         self.assertAlmostEqual(state["aglFt"], 328.08, places=1)
 
+    def test_elapsed_flight_time_is_forwarded_to_the_page(self):
+        link = SimLink()
+        link._set({"flightTimeSec": 5_430})
+        self.assertEqual(link.snapshot()["flightTimeSec"], 5_430)
+
     def test_track_falls_back_to_heading(self):
         link = SimLink()
         link._set({"lat": 1.0, "hdgTrue": 275.0})

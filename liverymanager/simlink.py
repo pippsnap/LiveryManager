@@ -54,6 +54,9 @@ REFS: dict[str, tuple[str, ...]] = {
     "zuluSec": ("sim/time/zulu_time_sec",),
     "localSec": ("sim/time/local_time_sec",),
     "dateDays": ("sim/time/local_date_days",),
+    # X-Plane's flight clock is the elapsed time for the current flight, not
+    # wall-clock time since the map page happened to open.
+    "flightTimeSec": ("sim/time/total_flight_time_sec",),
     "paused": ("sim/time/paused",),
     "onGround": ("sim/flightmodel/failures/onground_any",),
     "acf": ("sim/aircraft/view/acf_descrip",),
@@ -189,6 +192,7 @@ class SimLink:
             "zuluSec": num("zuluSec") if "zuluSec" in raw else None,
             "localSec": num("localSec") if "localSec" in raw else None,
             "dateDays": num("dateDays") if "dateDays" in raw else None,
+            "flightTimeSec": num("flightTimeSec") if "flightTimeSec" in raw else None,
             "paused": bool(raw.get("paused")),
             "onGround": bool(raw.get("onGround")),
             "acf": _decode_string(raw.get("acf")),
@@ -339,7 +343,8 @@ class SimLink:
                 "windKt": 45 + math.sin(elapsed / 400) * 20, "windDir": 280,
                 "zuluSec": (36000 + elapsed) % 86400,
                 "localSec": (36000 + elapsed + 7200) % 86400,
-                "dateDays": 172, "paused": 0, "onGround": 1 if fraction < 0.004 else 0,
+                "dateDays": 172, "flightTimeSec": elapsed,
+                "paused": 0, "onGround": 1 if fraction < 0.004 else 0,
                 "acf": base64.b64encode(self.mock_acf.encode()).decode(),
                 "tail": base64.b64encode(b"HB-IFE").decode(),
                 "engines": self.mock_engines,
