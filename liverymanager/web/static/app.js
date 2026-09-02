@@ -883,5 +883,38 @@ function wireDownloads() {
   });
 }
 
+/* ----------------------------------------------------- the moving map */
+/* The map lives in a frame of its own (see index.html). Switching to it the
+   first time is what loads it, so a session that never opens the map never
+   pulls Cesium down; once loaded it stays, because tearing the frame down
+   would drop the stream and lose the trail behind the aircraft. */
+
+function showView(name) {
+  const map = name === "map";
+  $("#app").classList.toggle("map-mode", map);
+  $("#map-view").classList.toggle("hidden", !map);
+  $(".body").classList.toggle("hidden", map);
+  $$("#view-switch .chip").forEach((c) => c.classList.toggle("active", c.dataset.view === name));
+  const frame = $("#map-frame");
+  if (map && !frame.getAttribute("src")) {
+    frame.src = `/static/map.html?t=${encodeURIComponent(TOKEN)}`;
+  }
+  try { localStorage.setItem("lm-view", name); } catch { /* private mode */ }
+}
+
+function wireViews() {
+  $$("#view-switch .chip").forEach((chip) => {
+    chip.onclick = () => showView(chip.dataset.view);
+  });
+  // ?view=map opens straight onto the map, which is also how a screenshot
+  // of it is taken; otherwise the last view used wins.
+  let start = new URLSearchParams(location.search).get("view");
+  if (!start) {
+    try { start = localStorage.getItem("lm-view"); } catch { /* private mode */ }
+  }
+  showView(start === "map" ? "map" : "liveries");
+}
+
 wireDownloads();
 wireLaunch();
+wireViews();

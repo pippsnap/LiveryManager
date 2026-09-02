@@ -1,0 +1,255 @@
+/* xp-ife — night cabin.
+   Warm amber = the flight behind you. Cool blue = the flight ahead of you.
+   That split is the only ornament in here; everything else is type on glass. */
+
+/* Any `display` rule of ours outranks the browser's [hidden] { display: none },
+   so state the override once and let `el.hidden` mean what it says. */
+[hidden] { display: none !important; }
+
+:root {
+  --void:   #06080c;
+  --ink:    #e9eef5;
+  --muted:  #78849a;
+  --dim:    #4a5464;
+  --rule:   rgba(150, 170, 196, .16);
+  --cabin:  #f2a45c;   /* travelled */
+  --sky:    #62a9d6;   /* remaining */
+
+  --data: 'Barlow Semi Condensed', 'Barlow', 'Roboto Condensed', system-ui, sans-serif;
+  --code: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --pad: clamp(14px, 2.2vw, 34px);
+  --ease: cubic-bezier(.4, .01, .2, 1);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  background: var(--void); color: var(--ink);
+  font-family: var(--data);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  user-select: none; -webkit-tap-highlight-color: transparent;
+}
+
+#globe { position: fixed; inset: 0; }
+#globe canvas { display: block; }
+
+/* Cesium chrome off, attribution kept but quiet */
+.cesium-viewer-bottom { right: var(--pad) !important; left: auto !important; bottom: 4px !important; }
+.cesium-widget-credits { font: 400 9px/1.4 var(--code); color: rgba(120,132,154,.42) !important; }
+.cesium-widget-credits a { color: inherit !important; text-decoration: none; }
+
+/* keeps type legible over bright terrain without dimming the globe itself */
+#vignette {
+  position: fixed; inset: 0; pointer-events: none;
+  background:
+    linear-gradient(to bottom, rgba(6,8,12,.86) 0, rgba(6,8,12,.36) 14%, transparent 26%),
+    linear-gradient(to top,    rgba(6,8,12,.92) 0, rgba(6,8,12,.42) 18%, transparent 34%);
+}
+
+/* ── route ribbon ─────────────────────────────────────────────────────── */
+
+.ribbon {
+  position: fixed; top: 0; left: 0; right: 0;
+  padding: calc(var(--pad) * .8) var(--pad) 0;
+  padding-top: max(calc(var(--pad) * .8), env(safe-area-inset-top));
+  display: grid; grid-template-columns: minmax(88px, 1fr) 4fr minmax(88px, 1fr);
+  align-items: start; gap: clamp(12px, 2.4vw, 40px);
+}
+
+.end {
+  appearance: none; background: none; border: 0; padding: 0; margin: 0;
+  color: inherit; font: inherit; cursor: pointer;
+  display: grid; gap: 1px; justify-items: start; text-align: left;
+}
+.end.dest { justify-items: end; text-align: right; }
+.end:focus-visible { outline: 1px solid var(--sky); outline-offset: 6px; }
+
+.icao {
+  font-family: var(--code); font-weight: 500;
+  font-size: clamp(15px, 1.7vw, 22px); letter-spacing: .14em;
+}
+.city {
+  font-size: clamp(10px, 1vw, 12px); font-weight: 400;
+  letter-spacing: .2em; text-transform: uppercase; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 22ch;
+}
+.clock {
+  font-family: var(--code); font-size: clamp(10px, .95vw, 12px);
+  color: var(--dim); letter-spacing: .08em; margin-top: 3px;
+}
+
+.rail { position: relative; height: 26px; margin-top: 10px; }
+.rail-line, .rail-flown {
+  position: absolute; top: 9px; height: 1px; left: 0;
+}
+.rail-line  { right: 0; background: linear-gradient(to right, rgba(98,169,214,.18), rgba(98,169,214,.5)); }
+.rail-flown { width: 0; background: var(--cabin); box-shadow: 0 0 10px rgba(242,164,92,.45); transition: width .18s linear; }
+.rail-half {
+  position: absolute; top: 5px; left: 50%; width: 1px; height: 9px;
+  background: var(--rule);
+}
+.rail-plane {
+  position: absolute; top: 0; left: 0; width: 22px; height: 22px; margin: -2px 0 0 -11px;
+  transition: left .18s linear;
+}
+.rail-plane svg { width: 100%; height: 100%; fill: var(--cabin); transform: rotate(90deg); }
+
+/* ── camera views ─────────────────────────────────────────────────────── */
+
+.views {
+  position: fixed; left: var(--pad); bottom: clamp(140px, 20vh, 190px);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.views button {
+  appearance: none; background: none; border: 0; cursor: pointer;
+  padding: 5px 0; text-align: left;
+  font-family: var(--code); font-size: 11px; font-weight: 400;
+  letter-spacing: .18em; text-transform: uppercase;
+  color: var(--dim); transition: color .2s var(--ease);
+}
+.views button:hover { color: var(--muted); }
+.views button.on { color: var(--cabin); }
+.views button.on::before {
+  content: ''; display: inline-block; width: 14px; height: 1px;
+  background: var(--cabin); vertical-align: middle; margin-right: 8px;
+}
+.views button:not(.on)::before {
+  content: ''; display: inline-block; width: 14px; height: 1px;
+  background: transparent; vertical-align: middle; margin-right: 8px;
+}
+.views button:focus-visible { outline: 1px solid var(--sky); outline-offset: 3px; }
+
+/* ── data strip ───────────────────────────────────────────────────────── */
+
+.strip {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  padding: 0 var(--pad) max(calc(var(--pad) * .9), env(safe-area-inset-bottom));
+}
+
+.primary {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: clamp(10px, 2vw, 40px);
+  border-top: 1px solid var(--rule); padding-top: 12px;
+}
+.field { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; align-items: baseline; }
+.label {
+  grid-column: 1 / -1;
+  font-size: clamp(9px, .82vw, 11px); font-weight: 400;
+  letter-spacing: .22em; text-transform: uppercase; color: var(--muted);
+  margin-bottom: 2px;
+}
+.value {
+  font-size: clamp(30px, 4.4vw, 56px); font-weight: 300; line-height: .92;
+  letter-spacing: -.01em;
+}
+.unit {
+  font-family: var(--code); font-size: clamp(9px, .85vw, 11px);
+  color: var(--dim); letter-spacing: .1em; margin-left: 6px; align-self: flex-end;
+  transform: translateY(-2px);
+}
+
+.secondary {
+  display: flex; flex-wrap: wrap; gap: 6px clamp(14px, 2.6vw, 40px);
+  margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--rule);
+}
+.secondary span { display: flex; align-items: baseline; gap: 8px; }
+.secondary i {
+  font-style: normal; font-size: 10px; letter-spacing: .2em;
+  text-transform: uppercase; color: var(--muted);
+}
+.secondary b { font-family: var(--code); font-size: 13px; font-weight: 400; color: var(--ink); }
+
+.tail-plate {
+  position: fixed; right: var(--pad); top: calc(var(--pad) * .8 + 62px);
+  font-family: var(--code); font-size: 10px; letter-spacing: .16em;
+  color: var(--dim); text-align: right; white-space: pre-line;
+}
+
+.status {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  font-family: var(--code); font-size: 12px; letter-spacing: .2em;
+  text-transform: uppercase; color: var(--muted);
+  padding: 14px 22px; border: 1px solid var(--rule); background: rgba(6,8,12,.8);
+}
+
+.cam-hint {
+  position: fixed; left: 50%; bottom: calc(var(--pad) + 92px); transform: translateX(-50%);
+  font-family: var(--code); font-size: 11px; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--muted); white-space: nowrap;
+  padding: 9px 16px; border: 1px solid var(--rule); background: rgba(6,8,12,.72);
+  pointer-events: none; animation: hint-in .5s var(--ease) both;
+}
+@keyframes hint-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* ── route sheet ──────────────────────────────────────────────────────── */
+
+.sheet {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  background: rgba(4, 6, 9, .82); backdrop-filter: blur(10px); z-index: 20;
+}
+.sheet form { width: min(440px, 88vw); }
+.sheet h2 {
+  margin: 0 0 4px; font-weight: 400; font-size: 26px; letter-spacing: .02em;
+}
+.sheet p { margin: 0 0 22px; font-size: 14px; color: var(--muted); }
+.sheet .plans { display: grid; gap: 8px; margin: 0 0 26px; }
+.sheet .plan {
+  appearance: none; cursor: pointer; text-align: left;
+  display: grid; gap: 3px; padding: 12px 14px;
+  background: rgba(150, 170, 196, .05); border: 1px solid var(--rule); border-radius: 3px;
+  color: var(--ink); font-family: inherit;
+  transition: border-color .18s var(--ease), background .18s var(--ease);
+}
+.sheet .plan:hover { background: rgba(150, 170, 196, .1); border-color: var(--sky); }
+.sheet .plan.on { border-color: var(--cabin); }
+.sheet .plan .pr { font-family: var(--code); font-size: 15px; letter-spacing: .1em; }
+.sheet .plan.on .pr { color: var(--cabin); }
+.sheet .plan .pn { font-size: 12px; color: var(--muted); }
+.sheet .plan:focus-visible { outline: 1px solid var(--sky); outline-offset: 2px; }
+.sheet .plans-empty {
+  margin: 0 0 26px;
+  font-size: 12px; line-height: 1.6;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.sheet .inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.sheet label {
+  display: grid; gap: 6px;
+  font-size: 10px; letter-spacing: .22em; text-transform: uppercase; color: var(--muted);
+}
+.sheet input {
+  background: none; border: 0; border-bottom: 1px solid var(--rule);
+  color: var(--ink); font-family: var(--code); font-size: 26px;
+  letter-spacing: .18em; padding: 6px 0; text-transform: uppercase;
+}
+.sheet input:focus { outline: 0; border-bottom-color: var(--cabin); }
+.sheet input::placeholder { color: rgba(74,84,100,.55); }
+.sheet .err { color: var(--cabin); font-family: var(--code); font-size: 12px; margin: 16px 0 0; }
+.sheet .actions { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 30px; }
+.sheet .actions button {
+  appearance: none; background: none; border: 0; cursor: pointer;
+  font-family: var(--code); font-size: 11px; letter-spacing: .18em;
+  text-transform: uppercase; color: var(--muted); padding: 10px 0;
+}
+.sheet .actions button:hover { color: var(--ink); }
+.sheet .actions .go { color: var(--void); background: var(--cabin); padding: 12px 22px; }
+.sheet .actions .go:hover { color: var(--void); filter: brightness(1.1); }
+
+/* ── small screens (a phone clipped to the yoke, a tablet on the desk) ── */
+
+@media (max-width: 700px) {
+  .primary { grid-template-columns: repeat(2, 1fr); row-gap: 16px; }
+  .views { flex-direction: row; flex-wrap: wrap; left: var(--pad); right: var(--pad); bottom: auto; top: 84px; gap: 4px 14px; }
+  .views button::before { display: none !important; }
+  .secondary span:nth-child(n+4) { display: none; }
+  .tail-plate { display: none; }
+  .sheet .inputs { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: .01ms !important; }
+}

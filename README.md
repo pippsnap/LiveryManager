@@ -70,6 +70,52 @@ liverymanager
   not obvious it waits and asks. You can also drop a `.zip` onto the panel, or
   point it at archives you downloaded earlier.
 
+## The moving map
+
+The app also flies with you. Switch to **Map** in the top bar and you get a
+seatback-style moving map of the flight in progress: a Cesium globe over
+satellite imagery, the route ribbon with times at both ends, and the readouts
+a cabin screen shows — altitude, ground speed, outside air, time to
+destination, wind, next fix.
+
+Nothing is installed into X-Plane. The sim has shipped a web server since
+12.1.1, so LiveryManager opens one WebSocket to it, subscribes to about twenty
+datarefs and fans the state out to the page. It costs the sim almost nothing,
+and it only ever reads — the map cannot move your aeroplane.
+
+* **Six views.** Map, Forward, Tail, Wing, Below and World. The forward and
+  tail views are rendered from terrain, not captured from the sim, so they
+  cost the simulator nothing either.
+* **Airports come from X-Plane's own `apt.dat`**, so every code the sim knows
+  works, including scenery you installed. 38,888 airports on the developer's
+  install.
+* **Filed flight plans.** Drop a SimBrief or X-Plane `.fms` in any of
+
+  1. `<X-Plane 12>/Output/FMS plans` — where the sim and SimBrief's downloader
+     write, and the first place searched,
+  2. `~/.local/share/liverymanager/plans`,
+  3. a `plans/` folder beside wherever you started the app,
+
+  then press `R` and pick it. The map follows the routing, measuring progress
+  *along* the route rather than direct to the destination. Plans are read from
+  disk each time you open that panel, so a file you drop in while flying shows
+  up without a restart. The plan is read from the file, not from the
+  aircraft's FMS — see the seams below.
+* **Keys:** `1`–`6` switch view, `R` sets the route, `M` cycles the basemap,
+  `L` toggles borders and place names, `F` is fullscreen.
+
+Work on the map without starting the sim:
+
+```bash
+python3 -m liverymanager web --mock            # a simulated LSZH → OMDB leg
+python3 -m liverymanager web --mock --speed 400 # the whole flight in a minute
+```
+
+The basemaps (Esri, CARTO, OpenStreetMap, OpenTopoMap, EOX Sentinel-2) and
+Cesium itself are fetched from their public CDNs, so the map — and only the
+map — needs a network connection. Terrain is flat unless you bring a Cesium
+ion token: `?ion=YOUR_TOKEN` on the map frame's URL.
+
 ## Command line
 
 Everything the UI does works from a terminal too.
@@ -91,6 +137,8 @@ liverymanager install paint.zip        # unpack and install one archive
 liverymanager downloads                # install what is in your downloads folder
 liverymanager doctor                   # report every problem it can find
 liverymanager web --no-browser         # just serve the UI
+liverymanager web --mock               # UI plus a simulated flight on the map
+liverymanager web --xp-port 8086       # where X-Plane's web server is
 ```
 
 Liveries can be named by id or by any unique part of their name.
@@ -108,6 +156,9 @@ That was the main design constraint. The rules the code follows:
   overwrite an existing folder, and validates any name you type.
 * The web UI listens on localhost only and requires a token that is generated
   per run and printed in your terminal.
+* The moving map only reads: it subscribes to datarefs, sets none, and sends
+  the sim no commands. Outside the sim it reads `apt.dat` and any `.fms` plan,
+  and writes nothing back into the X-Plane folder.
 
 ## Documentation
 
@@ -124,12 +175,13 @@ That was the main design constraint. The rules the code follows:
 python3 -m unittest discover -s . -p "test_*.py"
 ```
 
-Around 170 tests covering detection, validation, scanning, every mutation,
-unpacking, installing, the safety guards and the HTTP layer. They build a synthetic X-Plane tree in a
+Around 230 tests covering detection, validation, scanning, every mutation,
+unpacking, installing, the safety guards, the HTTP layer, and the map's
+airport, flight-plan and sim-link parsing. They build a synthetic X-Plane tree in a
 temporary folder and never touch your real install.
 
 ## Status
 
-Version 0.1. Managing your library and installing what you download both work
-and are tested against a real installation. The app never fetches anything
-itself — your browser downloads, LiveryManager installs.
+Version 0.1. Managing your library, installing what you download, and the
+moving map all work and are tested against a real installation. The app never
+fetches liveries itself — your browser downloads, LiveryManager installs.

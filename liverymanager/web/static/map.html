@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#06080c">
+<title>LiveryManager — Moving map</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@300;400;500&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+<script>window.CESIUM_BASE_URL = 'https://unpkg.com/cesium@1.119/Build/Cesium/';</script>
+<link href="https://unpkg.com/cesium@1.119/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+<link href="/static/map.css" rel="stylesheet">
+</head>
+<body>
+
+<!-- This page is framed by the app shell (index.html). It is a document of
+     its own because Cesium brings a lot of global CSS with it, and because
+     the map and the library UI both want the whole viewport. -->
+
+<div id="globe"></div>
+<div id="vignette" aria-hidden="true"></div>
+
+<!-- ── the route ribbon: origin, great-circle progress, destination ─────── -->
+<header class="ribbon" id="ribbon">
+  <button class="end origin" id="originBtn" type="button">
+    <span class="icao" id="originIcao">– – – –</span>
+    <span class="city" id="originCity">set origin</span>
+    <span class="clock" id="originClock"></span>
+  </button>
+
+  <div class="rail" id="rail">
+    <div class="rail-line"></div>
+    <div class="rail-flown" id="railFlown"></div>
+    <div class="rail-half" aria-hidden="true"></div>
+    <div class="rail-plane" id="railPlane"><svg viewBox="0 0 24 24"><path id="railAcf"/></svg></div>
+  </div>
+
+  <button class="end dest" id="destBtn" type="button">
+    <span class="icao" id="destIcao">– – – –</span>
+    <span class="city" id="destCity">set destination</span>
+    <span class="clock" id="destClock"></span>
+  </button>
+</header>
+
+<!-- ── camera views ──────────────────────────────────────────────────────── -->
+<nav class="views" id="views" aria-label="Camera view">
+  <button data-view="NAV"   class="on">Map</button>
+  <button data-view="NOSE">Forward</button>
+  <button data-view="TAIL">Tail</button>
+  <button data-view="WING">Wing</button>
+  <button data-view="DOWN">Below</button>
+  <button data-view="WORLD">World</button>
+</nav>
+
+<!-- ── the data strip ────────────────────────────────────────────────────── -->
+<footer class="strip">
+  <div class="primary">
+    <div class="field"><span class="label">Altitude</span><span class="value" id="fAlt">—</span><span class="unit">ft</span></div>
+    <div class="field"><span class="label">Ground speed</span><span class="value" id="fGs">—</span><span class="unit">kt</span></div>
+    <div class="field"><span class="label">Outside air</span><span class="value" id="fOat">—</span><span class="unit">°C</span></div>
+    <div class="field"><span class="label">Time to destination</span><span class="value" id="fEte">—</span><span class="unit">h:mm</span></div>
+  </div>
+  <div class="secondary">
+    <span><i>Distance to go</i><b id="fDist">—</b></span>
+    <span><i>Track</i><b id="fTrk">—</b></span>
+    <span><i>Wind</i><b id="fWind">—</b></span>
+    <span><i>Next fix</i><b id="fNext">—</b></span>
+    <span><i>Arriving</i><b id="fEta">—</b></span>
+    <span><i>UTC</i><b id="fUtc">—</b></span>
+  </div>
+</footer>
+
+<div class="tail-plate" id="tailPlate"></div>
+<div class="status" id="status" hidden></div>
+<div class="cam-hint" id="camHint" hidden>Drag to orbit · scroll to zoom · click World again to recentre</div>
+
+<!-- ── route entry ───────────────────────────────────────────────────────── -->
+<div class="sheet" id="sheet" hidden>
+  <form id="routeForm">
+    <h2>Set route</h2>
+    <p>Load a filed flight plan, or enter four-letter ICAO codes for a direct line.</p>
+    <div class="plans" id="plans" hidden></div>
+    <div class="inputs">
+      <label>From<input id="inOrigin" maxlength="4" autocomplete="off" spellcheck="false" placeholder="LSZH"></label>
+      <label>To<input id="inDest" maxlength="4" autocomplete="off" spellcheck="false" placeholder="OMDB"></label>
+    </div>
+    <p class="err" id="routeErr" hidden></p>
+    <div class="actions">
+      <button type="button" id="useNearest">Use current position as origin</button>
+      <button type="submit" class="go">Set route</button>
+    </div>
+  </form>
+</div>
+
+<script src="https://unpkg.com/cesium@1.119/Build/Cesium/Cesium.js"></script>
+<script src="/static/map.js"></script>
+</body>
+</html>

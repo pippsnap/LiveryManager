@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "liverymanager"
 version = "0.1.0"
-description = "Browse and manage the liveries of your X-Plane 12 aircraft."
+description = "Manage the liveries of your X-Plane 12 aircraft, and fly with a moving map."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

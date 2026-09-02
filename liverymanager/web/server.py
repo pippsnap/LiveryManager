@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import time
 import shutil
 import tempfile
 import re
@@ -26,6 +27,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import __version__
 from ..actions import ActionError
+from ..flightmap import FlightMap
 from ..archive import ArchiveError
 from ..staging import StagingError
 from ..library import LiveryLibrary
@@ -35,14 +37,23 @@ STATIC_DIR = Path(__file__).parent / "static"
 MAX_BODY_BYTES = 64 * 1024
 #: Uploads bypass the JSON body limit; they are archives, not requests.
 MAX_UPLOAD_BYTES = 2 * 1024**3
+#: How often the moving map is pushed to the browser. The page interpolates
+#: between packets, so 10 Hz looks like 60 fps and costs almost nothing.
+MAP_STREAM_INTERVAL = 0.1
 
 
 class Api:
     """Request handlers, kept free of HTTP details so they stay testable."""
 
-    def __init__(self, library: LiveryLibrary, shutdown: threading.Event) -> None:
+    def __init__(
+        self,
+        library: LiveryLibrary,
+        shutdown: threading.Event,
+        flightmap: FlightMap | None = None,
+    ) -> None:
         self.library = library
         self.shutdown = shutdown
+        self.flightmap = flightmap
 
     def state(self, query: dict) -> dict:
         config = self.library.config
@@ -201,6 +212,48 @@ class Api:
             }
         raise ActionError(f"Unknown action '{action}'.")
 
+    # --- the moving map -------------------------------------------------------
+
+    @property
+    def map(self) -> FlightMap:
+        if self.flightmap is None:
+            raise ActionError("The moving map is not running.")
+        return self.flightmap
+
+    def map_state(self, query: dict) -> dict:
+        return {"map": self.map.status(), "state": self.map.snapshot()}
+
+    def map_airport(self, query: dict) -> dict:
+        icao = (query.get("icao") or [""])[0]
+        airport = self.map.airport(icao)
+        if airport is None:
+            raise ActionError(f"Unknown airport {icao.upper()[:4]}.")
+        return airport.to_dict()
+
+    def map_nearest(self, query: dict) -> dict:
+        airport = self.map.nearest()
+        if airport is None:
+            raise ActionError("No airport near the aircraft.")
+        return airport.to_dict()
+
+    def map_plans(self, query: dict) -> list:
+        return self.map.plans()
+
+    def map_plan(self, query: dict) -> dict:
+        plan = self.map.plan((query.get("name") or [""])[0])
+        if plan is None:
+            raise ActionError("Unknown flight plan.")
+        return plan
+
+    def map_route(self, body: dict) -> dict:
+        """Set the route, either from a filed plan or from two ICAO codes."""
+        if body.get("plan"):
+            route = self.map.set_plan(str(body["plan"]))
+            if route is None:
+                raise ActionError(f"No flight plan named {body['plan']}.")
+            return route
+        return self.map.set_route(body.get("origin"), body.get("dest"))
+
     def trash_action(self, action: str, body: dict) -> dict:
         if action == "restore":
             result = self.library.restore(body.get("id", ""))
@@ -306,6 +359,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.api.trash(query))
             if path == "/api/staged":
                 return self._json(self.api.staged(query))
+            if path == "/api/map/stream":
+                return self._stream_map()
+            if path == "/api/map/state":
+                return self._json(self.api.map_state(query))
+            if path == "/api/map/airport":
+                return self._json(self.api.map_airport(query))
+            if path == "/api/map/nearest":
+                return self._json(self.api.map_nearest(query))
+            if path == "/api/map/plans":
+                return self._json({"plans": self.api.map_plans(query)})
+            if path == "/api/map/plan":
+                return self._json(self.api.map_plan(query))
             match = re.fullmatch(r"/api/thumb/([0-9a-f]{6,32})", path)
             if match:
                 return self._serve_thumb(match.group(1))
@@ -345,6 +410,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.api.scan_downloads(body))
             if path == "/api/open-archive":
                 return self._json(self.api.open_archive(body))
+            if path == "/api/map/route":
+                return self._json(self.api.map_route(body))
             if path == "/api/quit":
                 self.api.shutdown.set()
                 return self._json({"ok": True})
@@ -364,6 +431,33 @@ class Handler(BaseHTTPRequestHandler):
         return self._error("Not found", HTTPStatus.NOT_FOUND)
 
     # --- content -------------------------------------------------------------
+
+    def _stream_map(self) -> None:
+        """Push the aircraft state to one browser until it goes away.
+
+        This is the one long-lived response in the app, so it opts out of
+        keep-alive and has no Content-Length: the socket is the stream, and
+        the write that fails is how a closed tab is noticed.
+        """
+        if self.api.flightmap is None:
+            return self._error("The moving map is not running.", HTTPStatus.SERVICE_UNAVAILABLE)
+        self.close_connection = True
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        try:
+            self.wfile.write(b": connected\n\n")
+            self.wfile.flush()
+            while not self.api.shutdown.is_set():
+                payload = json.dumps(self.api.flightmap.snapshot())
+                self.wfile.write(f"data: {payload}\n\n".encode("utf-8"))
+                self.wfile.flush()
+                time.sleep(MAP_STREAM_INTERVAL)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass  # The tab closed, or switched away from the map.
 
     def _serve_static(self, relative: str) -> None:
         target = (STATIC_DIR / relative).resolve()
@@ -409,16 +503,30 @@ def serve(
     port: int | None = None,
     host: str = "127.0.0.1",
     open_browser: bool = True,
+    mock: bool = False,
+    mock_speed: float = 60.0,
+    mock_acf: str = "Boeing 737-800",
+    mock_engines: int = 2,
+    xp_host: str = "127.0.0.1",
+    xp_port: int = 8086,
 ) -> int:
     """Run the UI until Ctrl+C or the Quit button."""
     chosen_port = _pick_port(host, port or library.config.port)
     token = secrets.token_urlsafe(24)
     shutdown = threading.Event()
-    api = Api(library, shutdown)
+    # The map reads the same install the library manages, and follows it if
+    # the user points the app somewhere else during setup.
+    flightmap = FlightMap(
+        root=lambda: library.config.root,
+        mock=mock, mock_speed=mock_speed, mock_acf=mock_acf, mock_engines=mock_engines,
+        host=xp_host, port=xp_port,
+    )
+    api = Api(library, shutdown, flightmap)
     handler = partial(Handler, api=api, token=token)
     httpd = ThreadingHTTPServer((host, chosen_port), handler)
     library.adopt_staged()
     library.start_watching()
+    flightmap.start()
     httpd.daemon_threads = True
 
     url = f"http://{host}:{chosen_port}/?t={token}"
@@ -427,6 +535,8 @@ def serve(
         lines.append("  First run - the page will help you find your X-Plane folder.")
     else:
         lines.append(f"  X-Plane: {library.config.xplane_path}")
+    if mock:
+        lines.append("  Map: simulated flight (--mock), X-Plane not required.")
     lines.append("  Press Ctrl+C to stop.\n")
     # Flushed explicitly so the URL shows up even when output is piped.
     print("\n".join(lines), flush=True)
@@ -442,6 +552,8 @@ def serve(
     except KeyboardInterrupt:
         print("\nStopping.")
     finally:
+        shutdown.set()      # ends any open map stream before the socket goes
+        flightmap.stop()
         httpd.shutdown()
         httpd.server_close()
     return 0

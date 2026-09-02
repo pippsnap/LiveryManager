@@ -272,3 +272,105 @@ The scanner flags these because they are common and silently break a paint:
 * **Junk from unzipping** — `__MACOSX`, `.DS_Store`, `Thumbs.db`.
 * **Duplicate names on the same aircraft** — two folders differing only by
   case or trailing space, which is confusing in the sim's picker.
+
+## What the moving map reads
+
+The map is the second thing in the app that reads the install. None of it
+writes, and all of it was verified against the same 12.4.3 installation.
+
+### Airports live in one `apt.dat`
+
+Verified at `/mnt/games/Xplane 12/X-Plane 12`:
+
+```
+$ ls -la "Global Scenery/Global Airports/Earth nav data/apt.dat"
+-rw-r--r-- 380458932 apt.dat        # 380 MB, 38,888 airports
+```
+
+Three locations are searched, in this order, and the first that exists wins:
+
+| Path | What it is |
+| --- | --- |
+| `Custom Scenery/Global Airports/Earth nav data/apt.dat` | The updated Global Airports package, when the user has it |
+| `Global Scenery/Global Airports/Earth nav data/apt.dat` | What 12.4.3 ships. **This is the one present on the developer's install** |
+| `Resources/default scenery/default apt dat/Earth nav data/apt.dat` | The old XP11-era fallback |
+
+Rows are whitespace-separated with a numeric code first. The map only cares
+about five of them:
+
+| Code | Row | What is taken from it |
+| --- | --- | --- |
+| `1` / `16` / `17` | land airport / seaplane base / heliport | Field 1 elevation, field 4 ICAO code, the rest the name |
+| `100` | runway | Both thresholds: fields 9/10 and 18/19 |
+| `101` | water runway | Fields 2/3 |
+| `102` | helipad | Fields 2/3 |
+| `1302 datum_lat` / `datum_lon` | declared airport centre | Only for an airport with no runway or pad at all |
+
+An airport's position is the **average of its runway thresholds**, so the
+marker sits in the middle of the field rather than at a gate.
+
+**The datum rows come before the runways**, so they cannot simply be averaged
+in with them: doing that pulls the position off the field by a kilometre or
+more (LSZH declares 47.400/8.500 and its runways average 47.463/8.553). The
+datum is held aside and used only when the airport turns out to have no
+surface. `tests/support.py` has an `XNOP` airport that is exactly that case.
+
+Parsing the whole file takes about 4.8 s, so it is done once in a background
+thread and cached in the app's cache folder, keyed on the file's path, size
+and mtime — a scenery update re-parses it.
+
+### Filed flight plans
+
+X-Plane and SimBrief write `.fms` files (format 1100) into
+`<X-Plane 12>/Output/FMS plans`. **The folder does not exist on a fresh
+install** — it is created the first time a plan is saved — so it must be
+treated as optional rather than as a missing install.
+
+Header lines are `KEY value` (`ADEP`, `ADES`, `DEPRWY`, `DESRWY`, `SID`,
+`STAR`, `CYCLE`). Waypoint rows are
+`<type> <ident> <via> <alt_ft> <lat> <lon>`, where type 1 is an airport, 2 an
+NDB, 3 a VOR, 11 a fix and 28 a plain lat/lon point. A `via` of `DRCT`, `ADEP`
+or `ADES` means "no airway". Verified against a SimBrief-generated
+`MMMYLEMD01.fms` (50 legs, cycle 2507).
+
+### The sim's own web API
+
+X-Plane 12.1.1 and later run a web server, by default on port **8086**, and
+nothing has to be installed into the sim to use it:
+
+* `GET /api/v3/datarefs?filter[name]=<name>&fields=id,name` resolves dataref
+  names to ids.
+* `ws://<host>:8086/api/v3` accepts `dataref_subscribe_values` and then pushes
+  `dataref_update_values` messages.
+
+Three things about it are not obvious and cost time if you rediscover them:
+
+1. **Dataref ids are assigned per session.** They must be re-resolved on every
+   reconnect; caching them across a sim restart subscribes to the wrong values.
+2. **Only changed values are sent.** Updates must be merged into the state,
+   never used to replace it.
+3. **The resolve request must ask for `Connection: close`.** X-Plane will not
+   accept the WebSocket upgrade while the keep-alive socket from that (large)
+   query is still open, and the connection then fails silently, forever.
+
+String datarefs (`acf_descrip`, `acf_tailnum`) arrive base64-encoded and
+NUL-padded.
+
+### `hpath` is not a track when the aircraft is stopped
+
+`sim/flightmodel/position/hpath` is the direction of the velocity vector, so
+with no velocity it is noise. Measured on the developer's install, parked at
+MMMY in an A330 with the parking brake set:
+
+```
+gs 0.000 kt   psi (heading) 31.348   hpath 290.045
+gs 0.000 kt   psi (heading) 31.348   hpath 128.582
+gs 0.000 kt   psi (heading) 31.348   hpath  76.306
+gs 0.000 kt   psi (heading) 31.348   hpath 304.555
+```
+
+Heading was rock steady and the position did not move at all; `hpath` swung
+across the whole compass several times a second. Anything that orients from
+track — the aircraft icon, a track-up map — spins on the spot unless it stops
+believing `hpath` at low speed. `simlink.py` reports heading as the track
+below `TRACK_VALID_KT` (5 kt).

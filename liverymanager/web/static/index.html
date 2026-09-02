@@ -86,6 +86,11 @@
       <span class="name">Livery<b>Manager</b></span>
     </div>
 
+    <div class="segment view-switch" id="view-switch">
+      <button class="chip active" data-view="liveries">Liveries</button>
+      <button class="chip" data-view="map">Map</button>
+    </div>
+
     <div class="search-wrap">
       <svg class="ic sm" viewBox="0 0 24 24"><use href="#i-search"/></svg>
       <input id="search" type="search" placeholder="Search liveries, aircraft, authors, tags" autocomplete="off">
@@ -153,6 +158,13 @@
       <div id="results" class="grid"></div>
     </main>
   </div>
+
+  <!-- The moving map is a page of its own: Cesium carries a lot of global CSS
+       and both halves of the app want the whole viewport. It loads the first
+       time the Map view is opened, not on boot. -->
+  <section id="map-view" class="map-view hidden">
+    <iframe id="map-frame" title="Moving map" allow="fullscreen"></iframe>
+  </section>
 
   <footer class="statusbar" id="statusbar"></footer>
 </div>

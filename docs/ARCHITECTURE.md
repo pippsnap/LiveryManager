@@ -29,6 +29,21 @@ Installing a downloaded livery is a second path into the same `actions.py`:
                   landed there    aircraft is it  check it       into it
 ```
 
+The moving map is the other half of the app, and hangs off a facade of its
+own:
+
+```
+   browser ◄─SSE──┐
+                  │
+          ┌───────┴────────┐
+          │  flightmap.py  │  FlightMap: route, airports, plans, sim link
+          └──┬─────┬─────┬─┘
+             │     │     │
+   simlink.py┘     │     └─ fms.py       (filed flight plans, read-only)
+      │            └─────── airports.py  (apt.dat → ICAO lookup, cached)
+      └── wsclient.py ────► X-Plane's own web server on :8086
+```
+
 `LiveryLibrary` is the only thing the two front ends talk to. Both the CLI and
 the web UI are thin: they format output and collect input, and every decision
 about the filesystem lives below them. Adding a third front end (a native GUI,
@@ -51,6 +66,12 @@ say) means implementing exactly one interface.
 | `cli.py` | argparse front end. |
 | `web/server.py` | HTTP, routing, auth, static files. `Api` holds the request logic, free of HTTP details. |
 | `web/static/` | The UI: one HTML file, one stylesheet, one script. No build step. |
+| `flightmap.py` | The moving map's facade: the route, and the three things below it. |
+| `simlink.py` | One connection to a running X-Plane, and the latest value of every dataref. Reads only. |
+| `wsclient.py` | A minimal RFC 6455 client, because the core takes no dependencies. |
+| `airports.py` | `apt.dat` → an ICAO lookup, parsed once and cached. |
+| `fms.py` | Filed `.fms` flight plans. |
+| `web/static/map.*` | The map page: a Cesium globe, framed by the shell. |
 
 ## Decisions worth knowing
 
@@ -75,6 +96,21 @@ in depth costs nothing here.
 port. A per-run token, printed in the terminal and passed in the URL, keeps the
 API to the browser window the user actually opened. Static files are served
 without it; they contain nothing.
+
+**The map is a second page, framed rather than merged.** Cesium brings a lot
+of global CSS with it, and both halves of the app want the whole viewport, so
+`map.html` is its own document inside an `<iframe>` rather than a section of
+`index.html`. It is still one app: one process, one port, one session token,
+and the frame is not created until the Map view is first opened, so a session
+that never opens it never fetches Cesium.
+
+**The sim is read, never written.** `simlink.py` subscribes to datarefs and
+sets none, and sends no commands. The map cannot move the aeroplane, and a bug
+in it cannot.
+
+**One WebSocket for every browser.** The link to X-Plane is held once by the
+server; browsers get Server-Sent Events at 10 Hz and interpolate to 60 fps.
+Opening the map in three tabs still costs the sim one subscription.
 
 **Full re-scan after every mutation.** A scan of a 6.4 GB, 118-livery install
 takes under 0.2 s because only `liveries/` folders are walked, never the

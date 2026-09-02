@@ -7,6 +7,7 @@ and without textures, and the odd broken folder.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import tempfile
 import unittest
@@ -49,6 +50,40 @@ def write_livery(folder: Path, textures: int = 2, objects: bool = False, extra: 
     return folder
 
 
+#: Three airports covering the ways one can carry a position: a land airport
+#: with a runway, a heliport, and one with nothing but a declared datum. The
+#: taxiway row is there to be skipped.
+APT_DAT = """I
+1100 Version - synthetic test data
+
+1    1416 0 0 LSZH Zurich
+1302 datum_lat 47.400000
+1302 datum_lon 8.500000
+100 45.00 1 0 0.25 0 2 1 16 47.460000 8.550000 0.00 0.00 3 0 0 0 34 47.470000 8.560000 0.00 0.00 3 0 0 0
+110 1 0.25 0.00 taxiway
+1    100 0 0 XHEL Helipad Field
+102 H1 47.000000 9.000000 0.00 20.00 20.00 2 0 0.25 0
+1    50 0 0 XNOP Datum Only Field
+1302 datum_lat 10.500000
+1302 datum_lon -20.250000
+99
+"""
+
+#: A three-point plan in the format SimBrief and X-Plane write (1100).
+FMS_PLAN = """I
+1100 Version
+CYCLE 2507
+ADEP LSZH
+DEPRWY RW16
+ADES OMDB
+DESRWY RW12L
+NUMENR 3
+1 LSZH ADEP 1416.000000 47.464700 8.549200
+11 KLO UN871 25000.000000 47.457000 8.545000
+1 OMDB ADES 62.000000 25.252800 55.364400
+"""
+
+
 def make_install(root: Path) -> Path:
     """Create a believable X-Plane 12 tree and return its root."""
     (root / "Resources").mkdir(parents=True, exist_ok=True)
@@ -88,6 +123,17 @@ def make_install(root: Path) -> Path:
         },
     )
 
+    # The moving map reads two things outside Aircraft/: the global airport
+    # file and any filed flight plan. Both are tiny stand-ins for the real
+    # thing, in the same places X-Plane puts them.
+    apt = root / "Global Scenery" / "Global Airports" / "Earth nav data" / "apt.dat"
+    apt.parent.mkdir(parents=True, exist_ok=True)
+    apt.write_text(APT_DAT, encoding="utf-8")
+
+    plans = root / "Output" / "FMS plans"
+    plans.mkdir(parents=True, exist_ok=True)
+    (plans / "TESTPLAN.fms").write_text(FMS_PLAN, encoding="utf-8")
+
     # An aircraft with no liveries folder at all.
     glider = root / "Aircraft" / "Laminar Research" / "Schleicher ASK 21"
     write_acf(glider / "ASK21.acf", "ASK 21", "AS21")
@@ -108,13 +154,23 @@ class InstallTestCase(unittest.TestCase):
         for key in self._env_backup:
             os.environ[key] = str(base / key.lower())
 
+        # The app looks for flight plans in a "plans" folder beside wherever it
+        # was started, so the working directory is part of what a test must be
+        # isolated from - otherwise the suite reads the developer's own files.
+        self._cwd = Path.cwd()
+        self.cwd = base / "cwd"
+        self.cwd.mkdir(parents=True, exist_ok=True)
+        os.chdir(self.cwd)
+
     def tearDown(self) -> None:
+        os.chdir(self._cwd)
         for key, value in self._env_backup.items():
             if value is None:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
-        self._tmp.cleanup()
+        with contextlib.suppress(OSError):
+            self._tmp.cleanup()
 
     def library(self):
         from liverymanager.config import Config

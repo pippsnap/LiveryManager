@@ -1,15 +1,17 @@
 # LiveryManager — notes for Claude Code
 
-An app for managing X-Plane 12 aircraft liveries. Python 3.10+, **standard
-library only** in the core, a local web UI, and a CLI. See
+An app for managing X-Plane 12 aircraft liveries, with a seatback-style moving
+map of the flight in progress. Python 3.10+, **standard library only** in the
+core, a local web UI, and a CLI. See
 [README.md](README.md) for what it does and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it is put together.
 
 ## Before you touch the scanner
 
 Read [docs/XPLANE_LIVERIES.md](docs/XPLANE_LIVERIES.md). It records how X-Plane
-actually lays out aircraft and liveries, verified against a real install rather
-than guessed. If you need a new fact about the file layout, **verify it against
+actually lays out aircraft and liveries — and, at the end, what the map reads:
+`apt.dat`, `.fms` plans, and the sim's own web API — verified against a real
+install rather than guessed. If you need a new fact about the file layout, **verify it against
 a real installation and add it to that document** — do not infer it.
 
 A real install is usually available on the developer's machine; find it with:
@@ -24,8 +26,9 @@ python3 -c "from liverymanager import xplane; print([str(v.path) for v in xplane
 ```bash
 python3 -m liverymanager                              # web UI
 python3 -m liverymanager web --no-browser --port 8791 # UI without opening a browser
+python3 -m liverymanager web --mock --speed 400       # map, flying without the sim
 python3 -m liverymanager status | doctor | ls | info  # CLI
-python3 -m unittest discover -s . -p "test_*.py"      # the whole suite, ~4 s
+python3 -m unittest discover -s . -p "test_*.py"      # the whole suite, ~10 s
 ```
 
 ## Rules that matter
@@ -43,7 +46,11 @@ python3 -m unittest discover -s . -p "test_*.py"      # the whole suite, ~4 s
    resolved against the in-memory library server-side.
 5. **Tests must not touch the real install or the real config.** Use
    `InstallTestCase`, which builds a synthetic tree and redirects the XDG dirs.
-6. Comments explain constraints, not mechanics. Match the surrounding style.
+6. **The moving map reads the sim; it never writes to it.** `simlink.py`
+   subscribes to datarefs and must never set one or send a command. Outside
+   the sim the map reads `apt.dat` and `.fms` plans and writes nothing back
+   into the X-Plane folder — only the route, into the app's own data folder.
+7. Comments explain constraints, not mechanics. Match the surrounding style.
 
 ## Verifying UI changes
 
@@ -59,6 +66,13 @@ google-chrome-stable --headless=new --disable-gpu --hide-scrollbars \
 For layout questions, write measurements into `document.title` from the page
 and read them back with `--dump-dom`. Guessing at CSS bugs from a screenshot
 wastes more time than measuring.
+
+**The map needs a different approach.** `--virtual-time-budget` never settles
+while its SSE stream is open, and Chrome hangs. Start headless Chrome with
+`--remote-debugging-port=9333`, then `Page.navigate` / wait /
+`Page.captureScreenshot` over the DevTools WebSocket — `liverymanager.wsclient`
+is a good enough client for it. Open the map directly with `?view=map` on the
+app URL, or `/static/map.html?t=<token>` for the page on its own.
 
 ## Agents
 

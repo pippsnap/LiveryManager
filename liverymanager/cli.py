@@ -395,7 +395,18 @@ def cmd_doctor(args, lib: LiveryLibrary) -> int:
 def cmd_web(args, lib: LiveryLibrary) -> int:
     from .web.server import serve
 
-    return serve(lib, port=args.port, open_browser=not args.no_browser, host=args.host)
+    return serve(
+        lib,
+        port=args.port,
+        open_browser=not args.no_browser,
+        host=args.host,
+        mock=args.mock,
+        mock_speed=args.speed,
+        mock_acf=args.acf,
+        mock_engines=args.engines,
+        xp_host=args.xp_host,
+        xp_port=args.xp_port,
+    )
 
 
 # --- parser ------------------------------------------------------------------
@@ -478,6 +489,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, default=None, help="port to listen on")
     p.add_argument("--host", default="127.0.0.1", help="address to bind (default: localhost only)")
     p.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+    # The moving map talks to X-Plane's own web server; --mock flies a
+    # simulated leg instead, so the map can be worked on without the sim.
+    p.add_argument("--xp-host", default="127.0.0.1", help="where X-Plane is (default: localhost)")
+    p.add_argument("--xp-port", type=int, default=8086, help="X-Plane's web server port")
+    p.add_argument("--mock", action="store_true", help="fly a simulated flight for the map")
+    p.add_argument("--speed", type=float, default=60.0, help="mock time multiplier")
+    p.add_argument("--acf", default="Boeing 737-800", help="aircraft the mock reports")
+    p.add_argument("--engines", type=int, default=2, help="engine count the mock reports")
     p.set_defaults(func=cmd_web)
 
     return parser
