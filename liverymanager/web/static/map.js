@@ -158,12 +158,36 @@ function applyLabels() {
 
 applyLabels();
 
-// Real terrain, and ion's own imagery on top, if you bring a token: ?ion=TOKEN
+// ── terrain ───────────────────────────────────────────────────────────────
+//
+// Esri's global elevation service serves quantized-mesh without an account or
+// a key, and Cesium reads it natively, so the mountains are there by default:
+// the forward, tail and wing views look out over real ground, and an aircraft
+// on a stand sits on the field instead of hovering over a smooth ellipsoid.
+// A Cesium ion token still wins where one is supplied - its terrain is finer
+// and it brings its own imagery.
+//
+// The airport diagrams need no say in this: they are classification
+// primitives, so they drape onto whatever surface is underneath.
+const ARCGIS_TERRAIN =
+  'https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer';
+
+const flatTerrain = new Cesium.EllipsoidTerrainProvider();
+let terrainWanted = (params.get('terrain') || localStorage.getItem('ife-terrain') || 'on') !== 'off';
+let terrain = null;                 // the real provider, once it has loaded
+
+function applyTerrain() {
+  scene.terrainProvider = (terrainWanted && terrain) ? terrain : flatTerrain;
+}
+
+(ionToken
+  ? (Cesium.Ion.defaultAccessToken = ionToken,
+     Cesium.createWorldTerrainAsync({ requestVertexNormals: true }))
+  : Cesium.ArcGISTiledElevationTerrainProvider.fromUrl(ARCGIS_TERRAIN)
+).then((provider) => { terrain = provider; applyTerrain(); })
+ .catch(() => showHint('Terrain is unavailable; the globe stays smooth.'));
+
 if (ionToken) {
-  Cesium.Ion.defaultAccessToken = ionToken;
-  Cesium.createWorldTerrainAsync({ requestVertexNormals: true })
-    .then((t) => { scene.terrainProvider = t; })
-    .catch(() => console.warn('terrain unavailable for this token'));
   Cesium.IonImageryProvider.fromAssetId(2)
     .then((p) => {
       viewer.imageryLayers.addImageryProvider(p);
@@ -190,6 +214,7 @@ let totalNm = 0;
 
 // The loaded .fms, if any: legs plus the cumulative along-route distance of
 // each one, so progress can follow the actual routing instead of a direct line.
+let airportsReady = false;   // true once the server has finished with apt.dat
 let plan = null;          // { name, legs: [{ident, lat, lon, ...}], cumNm: [], totalNm }
 let planPts = [];         // its legs as Cartesians, built once when the plan loads
 let planPos = null;       // { flownNm, toGoNm, legIndex, next } for the current fix
@@ -687,6 +712,16 @@ stream.onmessage = (ev) => {
   const key = `${s.route?.origin ?? ''}>${s.route?.dest ?? ''}@${s.route?.plan ?? ''}`;
   if (key !== appliedRoute) { appliedRoute = key; applyRoute(s.route || {}); }
 
+  // apt.dat has landed. Codes that fell back to the built-in list resolve
+  // properly now, and airports that had no layout a moment ago have one.
+  if (s.airportsReady && !airportsReady) {
+    airportsReady = true;
+    for (const [icao, data] of layoutCache) if (data === null) layoutCache.delete(icao);
+    nearFrom = null;
+    applyRoute(s.route || {});
+  }
+  updateNearest(s);
+
   if (s.zuluSec != null && s.dateDays != null) {       // keep the terminator honest
     const year = new Date().getUTCFullYear();
     viewer.clock.currentTime = Cesium.JulianDate.fromDate(
@@ -732,6 +767,7 @@ function frame() {
   }
 
   acfEntity.billboard.show = VIEWS[viewKey].acf;
+  updateCharts(now);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -935,6 +971,11 @@ async function applyRoute(route) {
   plannedLine.polyline.positions = plannedLine.show
     ? Cesium.Cartesian3.fromDegreesArray([originAp.lon, originAp.lat, destAp.lon, destAp.lat]) : [];
   totalNm = plan ? plan.totalNm : greatCircleNm(originAp, destAp);
+
+  // The airport diagrams follow the route: exactly its two ends, redrawn
+  // whenever it changes. Nothing waits on this - it is a background fetch.
+  syncCharts();
+  if (!card.hidden) paintCard();
 }
 
 const sheet = $('sheet');
@@ -981,6 +1022,7 @@ const openSheet = () => {
   fillPlans();
   $('inOrigin').focus();
 };
+loadBriefing();
 $('originBtn').onclick = openSheet;
 $('destBtn').onclick = openSheet;
 sheet.onclick = (e) => { if (e.target === sheet) sheet.hidden = true; };
@@ -1015,6 +1057,458 @@ $('useNearest').onclick = async () => {
   trail = [];
 };
 
+// ─────────────────────────────────────────────────────── airport charts ──
+
+/* The field itself, drawn from the sim's own apt.dat: pavement, runways, the
+ * painted markings and every stand. The server hands over one airport at a
+ * time as flat coordinate arrays, and the whole lot goes on the globe as
+ * ground primitives - draped on the terrain rather than floated above it, so
+ * nothing z-fights with the imagery underneath at any altitude.
+ *
+ * Only the two ends of the route are ever drawn, and only from close in:
+ * a chart is a megabyte of geometry and is meaningless from FL350.
+ */
+
+const CHART_SUPPORTED = Cesium.GroundPrimitive.isSupported(scene)
+  && Cesium.GroundPolylinePrimitive.isSupported(scene);
+
+// Below this the field is worth drawing; above it, it is a smudge. Charts are
+// built once and then just shown and hidden as the aircraft comes and goes.
+const CHART_RANGE_M = 55000;
+
+// apt.dat surface codes. 1-5 are the classic set, 20-38 the XP12 variants of
+// the same materials, so both collapse to the handful of colours a chart uses.
+// These are lighter than real tarmac on purpose: the diagram has to read as a
+// chart over a night basemap and over satellite imagery alike, and a true
+// asphalt grey disappears into both.
+function surfaceColour(code) {
+  if (code === 3 || (code >= 26 && code <= 28)) return '#3c5b36';     // grass
+  if (code === 4 || code === 29 || code === 30) return '#6b5238';     // dirt
+  if (code === 5 || (code >= 31 && code <= 33)) return '#6d7074';     // gravel
+  if (code === 12 || code === 34 || code === 35) return '#8a7a52';    // lakebed
+  if (code === 13) return '#1d4569';                                  // water
+  if (code === 14 || (code >= 36 && code <= 38)) return '#aebfca';    // snow, ice
+  if (code === 2 || (code >= 23 && code <= 25) || code === 51) return '#787e87';  // concrete
+  return '#4a4f57';                                                   // asphalt
+}
+
+// Painted markings. apt.dat numbers them by exact pattern - forty-odd of them
+// - but at map scale only the families read: taxiway guidance is yellow, a
+// hold short line is amber, runway and apron paint is white.
+const HOLD = new Set([4, 5, 6, 7, 11, 12, 13, 14, 54, 55, 56, 57, 61, 62, 63, 64]);
+const TAXI = new Set([1, 2, 3, 8, 9, 10, 19, 51, 52, 53, 58, 59, 60]);
+
+function lineStyle(t) {
+  if (HOLD.has(t)) return { colour: '#e8913f', width: 2.5 };
+  if (TAXI.has(t)) return { colour: '#d4ad35', width: 2 };
+  if (t >= 20 && t <= 25) return { colour: '#c9d2de', width: 2 };
+  if (t >= 30 && t <= 32) return { colour: '#c4483c', width: 2 };
+  return null;                       // shoulders and the rest: not worth a draw
+}
+
+const STAND_COLOURS = { gate: '#7cc0ea', hangar: '#9dabc0', misc: '#7b8799' };
+
+const charts = new Map();            // icao -> { data, prims, lat, lon }
+const layoutCache = new Map();       // icao -> layout json, or null if it has none
+
+async function getLayout(icao) {
+  if (layoutCache.has(icao)) return layoutCache.get(icao);
+  let data = null;
+  try {
+    const res = await fetch(api('/layout', { icao }));
+    if (res.ok) data = await res.json();
+  } catch { /* the chart is an extra; the map works without it */ }
+  // The page connects seconds before apt.dat finishes parsing, so an early
+  // miss means "not yet", not "never". Remembering it would leave the field
+  // blank for the rest of the flight.
+  if (data || airportsReady) {
+    // A parsed layout is up to a megabyte, and a low leg passes a lot of
+    // fields, so only the last few are kept.
+    if (layoutCache.size >= 8) layoutCache.delete(layoutCache.keys().next().value);
+    layoutCache.set(icao, data);
+  }
+  return data;
+}
+
+function carts(flat) {
+  return Cesium.Cartesian3.fromDegreesArray(flat);
+}
+
+function fill(instances, flat, colour) {
+  if (!flat || flat.length < 6) return;
+  instances.push(new Cesium.GeometryInstance({
+    geometry: new Cesium.PolygonGeometry({
+      polygonHierarchy: new Cesium.PolygonHierarchy(carts(flat)),
+    }),
+    attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(colour) },
+  }));
+}
+
+function buildChart(d) {
+  const prims = new Cesium.PrimitiveCollection();
+  const faces = [];
+  const decks = [];      // runways and pads, kept apart so they draw on top
+  const strokes = [];
+
+  for (const pav of d.pavements) {
+    if (!pav.rings.length || pav.rings[0].length < 6) continue;
+    // The first ring is the outline; the rest are the holes punched in it -
+    // the order apt.dat writes them in.
+    const holes = pav.rings.slice(1).filter((r) => r.length >= 6)
+      .map((r) => new Cesium.PolygonHierarchy(carts(r)));
+    faces.push(new Cesium.GeometryInstance({
+      geometry: new Cesium.PolygonGeometry({
+        polygonHierarchy: new Cesium.PolygonHierarchy(carts(pav.rings[0]), holes),
+      }),
+      attributes: {
+        color: Cesium.ColorGeometryInstanceAttribute.fromColor(
+          Cesium.Color.fromCssColorString(surfaceColour(pav.surface)).withAlpha(0.95)),
+      },
+    }));
+  }
+
+  // Runways read as the darkest surface, the way they do on a real chart.
+  // Apron pavement often overlaps them in apt.dat, so they go in a primitive
+  // of their own rather than trusting the draw order inside one batch.
+  const tarmac = Cesium.Color.fromCssColorString('#2c3037').withAlpha(0.98);
+  for (const rwy of d.runways) fill(decks, rwy.poly, tarmac);
+  for (const pad of d.helipads) fill(decks, pad.poly, tarmac);
+
+  for (const line of d.lines) {
+    const style = lineStyle(line.t);
+    if (!style || line.c.length < 4) continue;
+    strokes.push(new Cesium.GeometryInstance({
+      geometry: new Cesium.GroundPolylineGeometry({ positions: carts(line.c), width: style.width }),
+      attributes: {
+        color: Cesium.ColorGeometryInstanceAttribute.fromColor(
+          Cesium.Color.fromCssColorString(style.colour)),
+      },
+    }));
+  }
+
+  // The centreline is not painted in apt.dat - it comes with the runway
+  // texture - so it is drawn from the thresholds instead.
+  for (const rwy of d.runways) {
+    const [a, b] = rwy.ends;
+    strokes.push(new Cesium.GeometryInstance({
+      geometry: new Cesium.GroundPolylineGeometry({
+        positions: Cesium.Cartesian3.fromDegreesArray([a.lon, a.lat, b.lon, b.lat]),
+        width: 2,
+      }),
+      attributes: {
+        color: Cesium.ColorGeometryInstanceAttribute.fromColor(
+          Cesium.Color.fromCssColorString('#e8eef7').withAlpha(0.7)),
+      },
+    }));
+  }
+
+  for (const batch of [faces, decks]) {
+    if (!batch.length) continue;
+    prims.add(new Cesium.GroundPrimitive({
+      geometryInstances: batch, classificationType: Cesium.ClassificationType.TERRAIN,
+    }));
+  }
+  if (strokes.length) {
+    prims.add(new Cesium.GroundPolylinePrimitive({
+      geometryInstances: strokes, appearance: new Cesium.PolylineColorAppearance(),
+      classificationType: Cesium.ClassificationType.TERRAIN,
+    }));
+  }
+
+  // Stands and runway ends are labels, not geometry: they have to stay legible
+  // whatever the camera is doing, and a label collection batches hundreds of
+  // them into one draw.
+  const labels = prims.add(new Cesium.LabelCollection());
+  const dots = prims.add(new Cesium.PointPrimitiveCollection());
+  const near = (far) => new Cesium.DistanceDisplayCondition(0, far);
+
+  for (const rwy of d.runways) {
+    for (const end of rwy.ends) {
+      if (!end.name) continue;
+      labels.add({
+        position: Cesium.Cartesian3.fromDegrees(end.lon, end.lat),
+        text: end.name,
+        font: '500 13px "IBM Plex Mono", monospace',
+        fillColor: Cesium.Color.fromCssColorString('#e8eef7'),
+        outlineColor: Cesium.Color.fromCssColorString('#06080c'),
+        outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        distanceDisplayCondition: near(CHART_RANGE_M),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      });
+    }
+  }
+
+  for (const stand of d.starts) {
+    const colour = Cesium.Color.fromCssColorString(
+      STAND_COLOURS[stand.kind === 'gate' ? 'gate' : stand.kind === 'hangar' ? 'hangar' : 'misc']);
+    dots.add({
+      position: Cesium.Cartesian3.fromDegrees(stand.lon, stand.lat),
+      pixelSize: 4, color: colour.withAlpha(0.9),
+      outlineColor: Cesium.Color.fromCssColorString('#06080c'), outlineWidth: 1,
+      distanceDisplayCondition: near(9000),
+      disableDepthTestDistance: Number.POSITIVE_INFINITY,
+    });
+    if (!stand.name) continue;
+    labels.add({
+      position: Cesium.Cartesian3.fromDegrees(stand.lon, stand.lat),
+      text: stand.name,
+      font: '400 10px "IBM Plex Mono", monospace',
+      fillColor: colour, outlineColor: Cesium.Color.fromCssColorString('#06080c'),
+      outlineWidth: 2.5, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+      pixelOffset: new Cesium.Cartesian2(0, -11),
+      // Close enough to be taxiing: a whole apron's worth of stand names at
+      // once is unreadable, and nothing needs them from the air.
+      distanceDisplayCondition: near(1500),
+      disableDepthTestDistance: Number.POSITIVE_INFINITY,
+    });
+  }
+
+  prims.show = false;
+  return prims;
+}
+
+let chartsWanted = true;
+
+/** The airports worth having a chart for right now. */
+const wanted = () => new Set([originAp?.icao, destAp?.icao, nearAp?.icao].filter(Boolean));
+
+async function ensureChart(icao) {
+  if (!icao || !CHART_SUPPORTED || charts.has(icao)) return;
+  const data = await getLayout(icao);
+  // The fetch took a moment, and the aircraft has been moving: check the
+  // field is still one we want before spending geometry on it. Without this
+  // a descent past a string of small airports leaves every one of them on
+  // the globe, because each sync started before the last one finished.
+  if (!data || charts.has(icao) || !wanted().has(icao)) return;
+  const prims = buildChart(data);
+  charts.set(icao, { data, prims, lat: data.lat, lon: data.lon });
+  scene.primitives.add(prims);
+}
+
+// The field the aircraft is at or approaching. Charts are worth drawing for
+// it whether or not it is on the route: a local hop, a diversion, or just
+// sitting on a stand before a route has been set at all.
+let nearAp = null;
+let nearFrom = null;      // where we last asked from, so we ask again rarely
+
+async function updateNearest(s) {
+  if (s.lat == null || !(s.onGround || (s.aglFt ?? 1e9) < 12000)) {
+    if (nearAp) { nearAp = null; nearFrom = null; syncCharts(); }
+    return;
+  }
+  const here = { lat: s.lat, lon: s.lon };
+  if (nearFrom && greatCircleNm(nearFrom, here) < 5) return;
+  nearFrom = here;
+  let found = null;
+  try {
+    const res = await fetch(api('/nearest'));
+    if (res.ok) found = await res.json();
+  } catch { /* the chart is an extra */ }
+  if (found?.icao !== nearAp?.icao) {
+    nearAp = found;
+    syncCharts();
+    if (!card.hidden && cardTab === 'here') paintCard();
+  }
+}
+
+/** Keep the route's ends and the nearest field loaded, and drop anything else. */
+async function syncCharts() {
+  const keep = wanted();
+  for (const [icao, chart] of charts) {
+    if (keep.has(icao)) continue;
+    scene.primitives.remove(chart.prims);
+    charts.delete(icao);
+  }
+  for (const icao of keep) await ensureChart(icao);
+}
+
+// Shown by proximity rather than by altitude: taxiing at Zurich should not
+// light up Dubai, and an approach from 20 nm out should already show the field.
+let lastChartCheck = 0;
+function updateCharts(now) {
+  if (now - lastChartCheck < 400) return;
+  lastChartCheck = now;
+  const camera = scene.camera.positionCartographic;
+  for (const chart of charts.values()) {
+    const want = chartsWanted && chart.lat != null
+      && greatCircleNm({ lat: Cesium.Math.toDegrees(camera.latitude), lon: Cesium.Math.toDegrees(camera.longitude) },
+                       { lat: chart.lat, lon: chart.lon }) * 1852 < CHART_RANGE_M;
+    if (chart.prims.show !== want) chart.prims.show = want;
+  }
+}
+
+// ───────────────────────────────────────────────────────── airport card ──
+
+const card = $('aptCard');
+let cardTab = 'origin';
+
+const fmtInt = (v) => (v == null ? '—' : Math.round(v).toLocaleString('en-US'));
+const hhmm = (sec) => (sec == null ? '—'
+  : `${Math.floor(sec / 3600)}:${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}`);
+
+function row(cells) {
+  return `<tr>${cells.map((c, i) => `<td${i ? ' class="n"' : ''}>${c}</td>`).join('')}</tr>`;
+}
+
+function airportCard(d, fallback) {
+  if (!d) {
+    return `<h3>${fallback?.icao ?? '– – – –'}</h3>`
+      + `<p class="sub">${fallback?.name ?? 'Not set'}</p>`
+      + `<p class="note">${cardTab === 'here'
+          ? 'No airport within 30 nm of the aircraft.'
+          : 'No layout for this airport. X-Plane\'s airport data is still '
+            + 'loading, or this field is not in it.'}</p>`;
+  }
+  const where = [d.city, d.country].filter(Boolean).join(', ');
+  const rwys = d.runways.map((r) => row([
+    `${r.ends[0].name}/${r.ends[1].name}`,
+    `${fmtInt(r.lengthM)} m`, `${fmtInt(r.widthM)} m`,
+    r.edgeLights ? 'lit' : '—',
+  ])).join('');
+  const freqs = d.freqs.map((f) => row([
+    f.name || f.kind, f.mhz.toFixed(3),
+  ])).join('');
+  const gates = d.starts.filter((s) => s.kind === 'gate').length;
+
+  return `<h3>${d.icao}</h3>`
+    + `<p class="sub">${d.name}${where ? ` · ${where}` : ''} · ${fmtInt(d.elevFt)} ft</p>`
+    + (rwys ? `<p class="grp">Runways</p><table><thead><tr><th>Ident</th>`
+        + `<th class="n">Length</th><th class="n">Width</th><th class="n">Lights</th></tr></thead>`
+        + `<tbody>${rwys}</tbody></table>` : '')
+    + (freqs ? `<p class="grp">Frequencies</p><table><tbody>${freqs}</tbody></table>` : '')
+    + '<p class="grp">Parking</p>'
+    + `<dl class="kv"><dt>Gates</dt><dd>${gates}</dd>`
+    + `<dt>Other stands</dt><dd>${d.starts.length - gates}</dd>`
+    + `<dt>Helipads</dt><dd>${d.helipads.length}</dd></dl>`;
+}
+
+let briefing = null;
+
+function briefingCard() {
+  if (!briefing) {
+    return '<h3>Briefing</h3><p class="sub">No SimBrief plan imported</p>'
+      + '<p class="note">Open the route sheet with R and import your latest OFP '
+      + 'with your SimBrief pilot ID.</p>';
+  }
+  const b = briefing;
+  const u = b.units === 'lbs' ? 'lb' : 'kg';
+  const kv = (pairs) => `<dl class="kv">${pairs
+    .filter(([, v]) => v !== '—' && v != null)
+    .map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+
+  return `<h3>${b.callsign ?? b.flightNumber ?? 'OFP'}</h3>`
+    + `<p class="sub">${[b.aircraftType, b.registration, b.airac && `AIRAC ${b.airac}`]
+        .filter(Boolean).join(' · ')}</p>`
+    + '<p class="grp">Flight</p>'
+    + kv([
+      ['From', b.origin ? `${b.origin.icao}${b.origin.rwy ? ` RW${b.origin.rwy}` : ''}` : '—'],
+      ['To', b.destination ? `${b.destination.icao}${b.destination.rwy ? ` RW${b.destination.rwy}` : ''}` : '—'],
+      ['Alternate', b.alternate?.icao ?? null],
+      ['Cruise', b.cruiseFt ? `FL${Math.round(b.cruiseFt / 100)}` : '—'],
+      ['Cost index', b.costIndex ?? null],
+      ['Distance', b.distanceNm ? `${fmtInt(b.distanceNm)} nm` : '—'],
+      ['Time enroute', hhmm(b.eteSec)],
+    ])
+    + '<p class="grp">Fuel</p>'
+    + kv([
+      ['Block', b.fuel.plan_ramp != null ? `${fmtInt(b.fuel.plan_ramp)} ${u}` : '—'],
+      ['Trip', b.fuel.enroute_burn != null ? `${fmtInt(b.fuel.enroute_burn)} ${u}` : '—'],
+      ['Contingency', b.fuel.contingency != null ? `${fmtInt(b.fuel.contingency)} ${u}` : '—'],
+      ['Alternate', b.fuel.alternate_burn != null ? `${fmtInt(b.fuel.alternate_burn)} ${u}` : '—'],
+      ['Reserve', b.fuel.reserve != null ? `${fmtInt(b.fuel.reserve)} ${u}` : '—'],
+    ])
+    + '<p class="grp">Weights</p>'
+    + kv([
+      ['Passengers', b.weights.pax_count != null ? fmtInt(b.weights.pax_count) : '—'],
+      ['Payload', b.weights.payload != null ? `${fmtInt(b.weights.payload)} ${u}` : '—'],
+      ['Zero fuel', b.weights.est_zfw != null ? `${fmtInt(b.weights.est_zfw)} ${u}` : '—'],
+      ['Take-off', b.weights.est_tow != null ? `${fmtInt(b.weights.est_tow)} ${u}` : '—'],
+      ['Landing', b.weights.est_ldw != null ? `${fmtInt(b.weights.est_ldw)} ${u}` : '—'],
+    ])
+    + (b.route ? `<p class="grp">Route</p><p class="rt">${b.route}</p>` : '');
+}
+
+async function paintCard() {
+  const body = $('aptBody');
+  for (const b of $('aptTabs').children) b.classList.toggle('on', b.dataset.tab === cardTab);
+  if (cardTab === 'brief') {
+    if (!briefing) await loadBriefing();
+    body.innerHTML = briefingCard();
+    return;
+  }
+  const end = cardTab === 'origin' ? originAp : cardTab === 'dest' ? destAp : nearAp;
+  body.innerHTML = airportCard(end ? await getLayout(end.icao) : null, end);
+}
+
+// Which tab to land on. Opening the card should answer the question you had
+// when you reached for it, and that changes with the phase of the flight: on
+// the ground or on approach it is the field under you, in the air it is where
+// you are going, and the origin is only interesting before you have left it.
+function defaultTab() {
+  if (nearAp) return 'here';
+  if (destAp && !sim.onGround) return 'dest';
+  return originAp ? 'origin' : 'here';
+}
+
+function toggleCard(open, tab) {
+  const opening = card.hidden;
+  card.hidden = open === undefined ? !card.hidden : !open;
+  $('aptBtn').classList.toggle('on', !card.hidden);
+  // A tab chosen by hand holds while the card stays open; a fresh open picks
+  // again, because by then the aircraft has usually moved on. A caller with
+  // something specific to show - a SimBrief import - says so.
+  if (!card.hidden) {
+    if (tab || opening) cardTab = tab || defaultTab();
+    paintCard();
+  }
+}
+
+if (!CHART_SUPPORTED) showHint('This browser cannot draw airport diagrams.', 9000);
+
+$('aptBtn').onclick = () => toggleCard();
+$('aptClose').onclick = () => toggleCard(false);
+for (const b of $('aptTabs').children) {
+  b.onclick = () => { cardTab = b.dataset.tab; paintCard(); };
+}
+
+// ─────────────────────────────────────────────────────────────  simbrief ──
+
+async function loadBriefing() {
+  try {
+    const data = await (await fetch(api('/briefing'))).json();
+    briefing = data.briefing || null;
+    if (data.pilotId && !$('inSbId').value) $('inSbId').value = data.pilotId;
+  } catch { /* the briefing is an extra */ }
+}
+
+$('sbBtn').onclick = async () => {
+  const button = $('sbBtn');
+  const id = $('inSbId').value.trim();
+  button.disabled = true;
+  button.textContent = 'Fetching…';
+  try {
+    const res = await fetch(api('/simbrief'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pilotId: id }),
+    });
+    const data = await res.json();
+    if (!res.ok) { showErr(data.error || 'SimBrief import failed.'); return; }
+    briefing = data.briefing;
+    appliedRoute = `${data.route.origin ?? ''}>${data.route.dest ?? ''}@${data.route.plan ?? ''}`;
+    await applyRoute(data.route);
+    trail = [];
+    sheet.hidden = true;
+    toggleCard(true, 'brief');
+  } catch {
+    showErr('Could not reach SimBrief.');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Import latest OFP';
+  }
+};
+
+
 // ─────────────────────────────────────────────────────────── interaction ──
 
 for (const b of document.querySelectorAll('.views button')) b.onclick = () => setView(b.dataset.view);
@@ -1022,7 +1516,13 @@ for (const b of document.querySelectorAll('.views button')) b.onclick = () => se
 const ORDER = ['NAV', 'NOSE', 'TAIL', 'WING', 'DOWN', 'WORLD'];
 addEventListener('keydown', (e) => {
   if (sheet.hidden === false && e.key === 'Escape') { sheet.hidden = true; return; }
+  if (card.hidden === false && e.key === 'Escape') { toggleCard(false); return; }
   if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'a' || e.key === 'A') toggleCard();
+  if (e.key === 'c' || e.key === 'C') {
+    chartsWanted = !chartsWanted;
+    showHint(`Airport diagrams ${chartsWanted ? 'on' : 'off'}`);
+  }
   if (e.key >= '1' && e.key <= '6') setView(ORDER[Number(e.key) - 1]);
   if (e.key === 'r' || e.key === 'R') openSheet();
   if (e.key === 'l' || e.key === 'L') {
@@ -1034,6 +1534,12 @@ addEventListener('keydown', (e) => {
   if (e.key === 'm' || e.key === 'M') {
     const keys = Object.keys(BASEMAPS);
     setBasemap(keys[(keys.indexOf(mapKey) + 1) % keys.length]);
+  }
+  if (e.key === 't' || e.key === 'T') {
+    terrainWanted = !terrainWanted;
+    try { localStorage.setItem('ife-terrain', terrainWanted ? 'on' : 'off'); } catch { /* private mode */ }
+    applyTerrain();
+    showHint(`Terrain ${terrainWanted ? 'on' : 'off'}`);
   }
   if (e.key === 'f' || e.key === 'F') {
     document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();

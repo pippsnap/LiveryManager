@@ -56,6 +56,25 @@
   <button data-view="WORLD">World</button>
 </nav>
 
+<!-- ── overlays: the airport diagram drawn from the sim's own apt.dat ──── -->
+<nav class="tools" id="tools" aria-label="Overlays">
+  <button id="aptBtn" type="button">Airport</button>
+</nav>
+
+<!-- ── the airport card: what the field looks like, and the OFP behind it ─ -->
+<aside class="card" id="aptCard" hidden>
+  <header>
+    <div class="tabs" id="aptTabs">
+      <button data-tab="origin" type="button" class="on">Origin</button>
+      <button data-tab="dest" type="button">Destination</button>
+      <button data-tab="here" type="button">Here</button>
+      <button data-tab="brief" type="button">Briefing</button>
+    </div>
+    <button class="close" id="aptClose" type="button" aria-label="Close">✕</button>
+  </header>
+  <div class="cbody" id="aptBody"></div>
+</aside>
+
 <!-- ── the data strip ────────────────────────────────────────────────────── -->
 <footer class="strip">
   <div class="primary">
@@ -89,6 +108,14 @@
     <h2>Set route</h2>
     <p>Load a filed flight plan, or enter four-letter ICAO codes for a direct line.</p>
     <div class="plans" id="plans" hidden></div>
+
+    <!-- SimBrief hands out the last OFP a pilot generated from one public
+         endpoint, keyed on the numeric ID printed on their account page. -->
+    <div class="sb">
+      <label>SimBrief pilot ID<input id="inSbId" autocomplete="off" spellcheck="false" placeholder="123456"></label>
+      <button type="button" id="sbBtn">Import latest OFP</button>
+    </div>
+
     <div class="inputs">
       <label>From<input id="inOrigin" maxlength="4" autocomplete="off" spellcheck="false" placeholder="LSZH"></label>
       <label>To<input id="inDest" maxlength="4" autocomplete="off" spellcheck="false" placeholder="OMDB"></label>

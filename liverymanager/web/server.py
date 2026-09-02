@@ -8,6 +8,7 @@ another process on the machine cannot drive the API or read the library.
 
 from __future__ import annotations
 
+import gzip
 import json
 import mimetypes
 import time
@@ -27,6 +28,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import __version__
 from ..actions import ActionError
+from ..simbrief import SimBriefError
 from ..flightmap import FlightMap
 from ..archive import ArchiveError
 from ..staging import StagingError
@@ -236,6 +238,30 @@ class Api:
             raise ActionError("No airport near the aircraft.")
         return airport.to_dict()
 
+    def map_layout(self, query: dict) -> dict:
+        icao = (query.get("icao") or [""])[0]
+        layout = self.map.layout(icao)
+        if layout is None:
+            raise ActionError(f"No airport layout for {icao.upper()[:4]}.")
+        return layout
+
+    def map_briefing(self, query: dict) -> dict:
+        """The last SimBrief import, and the pilot ID to offer for the next."""
+        return {
+            "briefing": self.map.briefing(),
+            "pilotId": self.library.config.simbrief_id,
+        }
+
+    def map_simbrief(self, body: dict) -> dict:
+        """Import an OFP. A successful ID is remembered so it is typed once."""
+        pilot_id = str(body.get("pilotId") or self.library.config.simbrief_id or "").strip()
+        result = self.map.import_simbrief(pilot_id)
+        if pilot_id != self.library.config.simbrief_id:
+            self.library.config.simbrief_id = pilot_id
+            self.library.config.save()
+        result["pilotId"] = pilot_id
+        return result
+
     def map_plans(self, query: dict) -> list:
         return self.map.plans()
 
@@ -291,7 +317,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, data: dict, status: int = 200) -> None:
         payload = json.dumps(data).encode("utf-8")
-        self._send(status, payload, "application/json; charset=utf-8")
+        extra = None
+        # A big airport is the better part of a megabyte of coordinates.
+        # Everything else here is small enough that compressing it would cost
+        # more than it saves.
+        if len(payload) > 64 * 1024 and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            payload = gzip.compress(payload, 6)
+            extra = {"Content-Encoding": "gzip"}
+        self._send(status, payload, "application/json; charset=utf-8", extra)
 
     def _error(self, message: str, status: int = 400) -> None:
         self._json({"ok": False, "error": message}, status)
@@ -371,10 +404,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"plans": self.api.map_plans(query)})
             if path == "/api/map/plan":
                 return self._json(self.api.map_plan(query))
+            if path == "/api/map/layout":
+                return self._json(self.api.map_layout(query))
+            if path == "/api/map/briefing":
+                return self._json(self.api.map_briefing(query))
             match = re.fullmatch(r"/api/thumb/([0-9a-f]{6,32})", path)
             if match:
                 return self._serve_thumb(match.group(1))
-        except (ActionError, ArchiveError, StagingError) as exc:
+        except (ActionError, ArchiveError, StagingError, SimBriefError) as exc:
             return self._error(str(exc))
         except Exception as exc:  # pragma: no cover - last-resort guard
             return self._error(f"Unexpected error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -412,6 +449,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.api.open_archive(body))
             if path == "/api/map/route":
                 return self._json(self.api.map_route(body))
+            if path == "/api/map/simbrief":
+                return self._json(self.api.map_simbrief(body))
             if path == "/api/quit":
                 self.api.shutdown.set()
                 return self._json({"ok": True})
@@ -424,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/trash/(\w+)", path)
             if match:
                 return self._json(self.api.trash_action(match.group(1), body))
-        except (ActionError, ArchiveError, StagingError) as exc:
+        except (ActionError, ArchiveError, StagingError, SimBriefError) as exc:
             return self._error(str(exc))
         except Exception as exc:  # pragma: no cover - last-resort guard
             return self._error(f"Unexpected error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)

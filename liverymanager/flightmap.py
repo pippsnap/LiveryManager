@@ -3,9 +3,9 @@
 This is to the map what ``LiveryLibrary`` is to the liveries - the one object
 a front end talks to, holding the state the map needs and serialising the
 handful of mutations it has. It reads the X-Plane folder (apt.dat, filed
-flight plans) and reads the running sim, and writes nothing to either; the
-only thing it persists is the route the user picked, in the app's own data
-folder.
+flight plans) and reads the running sim, and writes nothing to either. What
+it persists goes in the app's own data folder and nowhere else: the route the
+user picked, and any flight plan imported from SimBrief.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from .airports import Airport, AirportIndex
-from . import fms
+from . import fms, simbrief
 from .config import data_dir
 from .simlink import SimLink
 
@@ -46,6 +46,8 @@ class FlightMap:
         )
         self.airports = AirportIndex(self.root)
         self.route: dict[str, str | None] = {"origin": None, "dest": None, "plan": None}
+        #: The last SimBrief import, kept so the briefing survives a restart.
+        self.brief: simbrief.Briefing | None = simbrief.load()
         self._lock = threading.Lock()
         self._load_route()
 
@@ -78,6 +80,7 @@ class FlightMap:
             "airports_ready": self.airports.loaded,
             # The page says where to put a plan when it cannot find any.
             "plan_folders": [str(folder) for folder in fms.plan_dirs(self.root)],
+            "briefing": self.brief.plan_name if self.brief else None,
         }
 
     # --- what the page draws -------------------------------------------------
@@ -86,6 +89,11 @@ class FlightMap:
         state = self.link.snapshot()
         with self._lock:
             state["route"] = dict(self.route)
+        # apt.dat takes seconds to parse, and the page connects immediately.
+        # Until this turns true, airport lookups answer from the built-in
+        # list and there are no layouts to draw - so the page has to know
+        # when to ask again rather than treating the first miss as final.
+        state["airportsReady"] = self.airports.loaded
         return state
 
     def airport(self, icao: str) -> Airport | None:
@@ -96,6 +104,37 @@ class FlightMap:
         if state["lat"] is None:
             return None
         return self.airports.nearest(state["lat"], state["lon"])
+
+    def layout(self, icao: str) -> dict | None:
+        """One airport's runways, pavement, markings and stands.
+
+        Only airports that came out of the sim's apt.dat have one, and only
+        once the index has finished loading - before that the map is working
+        off the built-in position list, which has no layout to give.
+        """
+        found = self.airports.layout(icao)
+        return found.to_dict() if found else None
+
+    # --- SimBrief ------------------------------------------------------------
+
+    def briefing(self) -> dict | None:
+        return self.brief.to_dict() if self.brief else None
+
+    def import_simbrief(self, pilot_id: str) -> dict:
+        """Fetch the pilot's latest OFP, file it, and fly it.
+
+        The plan lands in the app's data folder as an ``.fms``, which puts it
+        in the same list as anything filed from the sim; setting the route
+        from it is then the ordinary path.
+        """
+        brief = simbrief.briefing(simbrief.fetch(pilot_id))
+        simbrief.save(brief)
+        with self._lock:
+            self.brief = brief
+        route = self.set_plan(brief.plan_name or "") or self.set_route(
+            (brief.origin or {}).get("icao"), (brief.destination or {}).get("icao")
+        )
+        return {"briefing": brief.to_dict(), "route": route}
 
     def plans(self) -> list[dict]:
         return [plan.summary() for plan in fms.list_plans(self.root)]

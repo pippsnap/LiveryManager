@@ -101,8 +101,27 @@ and it only ever reads — the map cannot move your aeroplane.
   disk each time you open that panel, so a file you drop in while flying shows
   up without a restart. The plan is read from the file, not from the
   aircraft's FMS — see the seams below.
-* **Keys:** `1`–`6` switch view, `R` sets the route, `M` cycles the basemap,
-  `L` toggles borders and place names, `F` is fullscreen.
+* **Airport diagrams.** The two ends of your route — and whatever field you
+  are at or approaching — are drawn on the globe from the sim's own
+  `apt.dat`: pavement coloured by surface, runways, taxiway centrelines and
+  hold-short bars, every stand with its name. They appear within about 30 nm
+  of the field, and the stand names when you are close enough to be taxiing.
+  `A` opens a card with the runway table, the published frequencies and the
+  parking count. It opens on the field you are at when there is one, on the
+  destination once you are airborne, and on the origin before you leave —
+  the other tabs are a click away.
+
+  The first run after an update re-parses `apt.dat`, which takes a few
+  seconds; the diagrams appear as soon as it lands.
+* **SimBrief.** Put your pilot ID in the route sheet and *Import latest OFP*
+  pulls the plan you generated on simbrief.com: the route goes on the map and
+  the briefing — fuel, weights, cruise level, alternate — into the airport
+  card. The plan is written as an `.fms` into the app's own data folder, so it
+  joins the list of filed plans; nothing is written into your X-Plane folder.
+  The ID is remembered after the first import.
+* **Keys:** `1`–`6` switch view, `R` sets the route, `A` opens the airport
+  card, `C` toggles the airport diagrams, `M` cycles the basemap, `L` toggles
+  borders and place names, `F` is fullscreen.
 
 Work on the map without starting the sim:
 
@@ -111,10 +130,17 @@ python3 -m liverymanager web --mock            # a simulated LSZH → OMDB leg
 python3 -m liverymanager web --mock --speed 400 # the whole flight in a minute
 ```
 
-The basemaps (Esri, CARTO, OpenStreetMap, OpenTopoMap, EOX Sentinel-2) and
-Cesium itself are fetched from their public CDNs, so the map — and only the
-map — needs a network connection. Terrain is flat unless you bring a Cesium
-ion token: `?ion=YOUR_TOKEN` on the map frame's URL.
+The basemaps (Esri, CARTO, OpenStreetMap, OpenTopoMap, EOX Sentinel-2),
+terrain and Cesium itself are fetched from their public CDNs, so the map — and
+only the map — needs a network connection.
+
+**Terrain** is on by default and needs no account: elevation comes from Esri's
+global WorldElevation3D service, which Cesium reads natively. The forward,
+tail and wing views look out over real ground, and an aircraft on a stand sits
+on the field rather than hovering over a smooth ellipsoid. `T` turns it off
+(and the choice sticks). A Cesium ion token still wins where you have one —
+`?ion=YOUR_TOKEN` on the map frame's URL — since its terrain is finer and it
+brings its own imagery.
 
 ## Command line
 

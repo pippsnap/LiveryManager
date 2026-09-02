@@ -315,9 +315,53 @@ more (LSZH declares 47.400/8.500 and its runways average 47.463/8.553). The
 datum is held aside and used only when the airport turns out to have no
 surface. `tests/support.py` has an `XNOP` airport that is exactly that case.
 
-Parsing the whole file takes about 4.8 s, so it is done once in a background
+Parsing the whole file takes about 5.3 s, so it is done once in a background
 thread and cached in the app's cache folder, keyed on the file's path, size
 and mtime — a scenery update re-parses it.
+
+The same pass records **the byte range each airport's rows occupy**, and the
+cache carries it. That is what makes an airport diagram affordable: drawing
+Zurich is a `seek` to one offset and a parse of ~13,700 lines (61 ms), not a
+second walk over 380 MB.
+
+| Airport | Offset | Block size | Parse |
+| --- | --- | --- | --- |
+| LSZH | 69,288,390 | 412 KB | 58 ms |
+| EDDF | 50,054,959 | 820 KB | 115 ms |
+| KJFK | 97,185,375 | 333 KB | 31 ms |
+
+### Drawing one airport
+
+`aptlayout.py` parses a single airport's block. Verified against LSZH in the
+12.4.3 Global Airports file (13,660 rows):
+
+| Code | Row | Fields that matter |
+| --- | --- | --- |
+| `100` | land runway | 1 width m, 2 surface, 5/6 centre and edge lights, then two ends of nine fields each: name, lat, lon, displaced threshold, overrun, markings, lighting, TDZ, REIL |
+| `102` | helipad | 1 name, 2/3 lat/lon, 4 heading, 5/6 length and width, 7 surface |
+| `110` | pavement (taxiway, apron) | 1 surface, 2 smoothness, 3 texture orientation; then one or more node chains |
+| `120` | painted line, free chain | node chain, no surface |
+| `130` | airport boundary | node chain |
+| `111` / `112` | node / bezier node | lat, lon (+ control lat/lon for `112`), then line type and light type |
+| `113` / `114` | node / bezier node **closing the ring** | as above; the chain closes back to its first node |
+| `115` / `116` | node / bezier node **ending the chain** | as above; the chain stays open |
+| `1300` | parking position | 1/2 lat/lon, 3 heading, 4 type (`gate`, `tie_down`, `hangar`), 5 aircraft types, 6+ name |
+| `1301` | metadata for the `1300` above it | 1 ICAO width class, 2 operation type, 3+ airline codes |
+| `50`–`56` / `1050`–`1056` | frequencies | 1 the frequency, 2+ the name. **The `1050` series is in kHz, the legacy `50` series in units of 10 kHz** |
+| `14` / `18` / `19` | tower / beacon / windsock | 1/2 lat/lon; for `14`, 3 is the height in feet |
+
+A node's trailing attributes are ambiguous when only one is present: **line
+types stop at 99 and light types start at 100**, so a lone value ≥ 100 is a
+light, not paint. Both x-dispatch and this parser resolve it that way.
+
+Bezier control points are the *outgoing* handle. The incoming handle of the
+next node is that point mirrored through the node, so a curve between two
+bezier nodes is cubic and a curve with one bezier end is quadratic.
+
+A `110` pavement's **first ring is the outline and the rest are holes** —
+that is the order the file writes them in. LSZH has 223 pavements over 247
+rings, 1,826 painted runs and 189 stands, which serialises to 815 KB of JSON
+(190 KB gzipped).
 
 ### Filed flight plans
 

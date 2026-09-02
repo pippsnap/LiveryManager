@@ -71,6 +71,9 @@ class Config:
     #: because the alternative is a click on every download, and an install is
     #: a move that the trash undoes.
     auto_install: bool = True
+    #: SimBrief pilot ID, remembered after the first successful import so the
+    #: number off the account page is typed once rather than every flight.
+    simbrief_id: str = ""
 
     @property
     def configured(self) -> bool:

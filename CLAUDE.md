@@ -21,6 +21,36 @@ cat ~/.x-plane/x-plane_install_12.txt      # Linux
 python3 -c "from liverymanager import xplane; print([str(v.path) for v in xplane.detect_installs()])"
 ```
 
+## Where to look things up: x-dispatch
+
+A second X-Plane app is checked out next door at
+`/home/fabian/Dokumente/Github/x-dispatch` (Electron + React + MapLibre +
+SQLite). It solves a lot of the same problems, and its parsers are a good
+second opinion when the file format is ambiguous — **consult it before
+guessing, and prefer it over inventing an interpretation**. Useful corners:
+
+| Where | What it settles |
+| --- | --- |
+| `src/lib/parsers/apt/` | `apt.dat` row codes, bezier handling, the line-type/light-type ambiguity |
+| `src/lib/parsers/nav/` | `earth_nav/fix/awy.dat` and the CIFP procedure files — none of which we read yet |
+| `src/lib/taxiGraph/` | Building a graph from the `1200` taxi network and routing over it |
+| `src/lib/simbrief/`, `src/main.ts` | The SimBrief endpoint and its error shapes |
+| `src/components/Map/` | Airport, navigation and traffic layers; terrain and tile caching |
+| `src/main.ts` (CSP block) | Every keyless third-party endpoint they use, in one list |
+
+Two caveats, both important:
+
+1. **It is GPL-3.0-only and this project is not.** Read it for *facts* —
+   file layouts, endpoints, which row code means what. Do not copy its code.
+   A fact about a file format is not copyrightable; a function is.
+2. Its answers are a starting point, not ground truth. Anything about the
+   X-Plane file layout still has to be **verified against a real install**
+   and written into [docs/XPLANE_LIVERIES.md](docs/XPLANE_LIVERIES.md), per
+   the rule above.
+
+[docs/ideas.md](docs/ideas.md) has a feature-by-feature comparison of the two
+maps, what was taken and why, and what is still worth taking.
+
 ## Commands
 
 ```bash

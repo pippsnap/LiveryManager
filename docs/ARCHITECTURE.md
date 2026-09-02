@@ -69,8 +69,10 @@ say) means implementing exactly one interface.
 | `flightmap.py` | The moving map's facade: the route, and the three things below it. |
 | `simlink.py` | One connection to a running X-Plane, and the latest value of every dataref. Reads only. |
 | `wsclient.py` | A minimal RFC 6455 client, because the core takes no dependencies. |
-| `airports.py` | `apt.dat` → an ICAO lookup, parsed once and cached. |
+| `airports.py` | `apt.dat` → an ICAO lookup, parsed once and cached, plus where each airport sits in the file. |
+| `aptlayout.py` | One airport's block of `apt.dat` → the runways, pavement, markings and stands the map draws. |
 | `fms.py` | Filed `.fms` flight plans. |
+| `simbrief.py` | Fetching an OFP by pilot ID, and writing it out as a plan the rest of the map already understands. |
 | `web/static/map.*` | The map page: a Cesium globe, framed by the shell. |
 
 ## Decisions worth knowing

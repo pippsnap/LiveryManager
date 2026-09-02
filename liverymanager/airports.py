@@ -18,6 +18,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import aptlayout
 from .config import cache_dir
 
 #: Where X-Plane keeps the global airport file, best source first. Verified
@@ -76,6 +77,12 @@ class Airport:
     lat: float
     lon: float
     elev: float = 0.0
+    #: Where this airport's rows sit in apt.dat. Recorded on the way past so
+    #: the layout of one field can be read back with a seek instead of a
+    #: second walk over 380 MB - see ``aptlayout``. Zero means "not from a
+    #: file", which is the built-in list and is why it has no layout.
+    off: int = 0
+    size: int = 0
 
     def to_dict(self) -> dict:
         return {"icao": self.icao, "name": self.name, "lat": self.lat,
@@ -113,6 +120,10 @@ def parse_apt_dat(path: Path) -> dict[str, Airport]:
     field. Everything else - taxiways, lights, signs - is the bulk of the
     file and is skipped on the first byte, which is what keeps this to a few
     seconds over 380 MB.
+
+    Each airport also gets the byte range its rows occupy, so that the full
+    layout of one field - taxiways, markings, stands - can be read later with
+    a seek rather than another pass over the whole file.
     """
     out: dict[str, Airport] = {}
     current: Airport | None = None
@@ -120,9 +131,10 @@ def parse_apt_dat(path: Path) -> dict[str, Airport]:
     count = 0
     datum: list[float | None] = [None, None]
 
-    def flush() -> None:
+    def flush(ends_at: int) -> None:
         nonlocal current, sum_lat, sum_lon, count
         if current is not None:
+            current.size = max(0, ends_at - current.off)
             if count:
                 current.lat = sum_lat / count
                 current.lon = sum_lon / count
@@ -141,8 +153,11 @@ def parse_apt_dat(path: Path) -> dict[str, Airport]:
         except ValueError:
             return 0.0
 
+    offset = 0
     with path.open("rb") as handle:
         for line in handle:
+            here = offset
+            offset += len(line)
             if not line.startswith(_WANTED):
                 line = line.lstrip()
                 if not line.startswith(_WANTED):
@@ -150,12 +165,12 @@ def parse_apt_dat(path: Path) -> dict[str, Airport]:
             fields = line.split()
             code = fields[0]
             if code in _HEADERS:
-                flush()
+                flush(here)
                 if len(fields) < 5:
                     continue
                 icao = fields[4].decode("utf-8", "replace")
                 name = b" ".join(fields[5:]).decode("utf-8", "replace")
-                current = Airport(icao, name, 0.0, 0.0, number(fields[1]))
+                current = Airport(icao, name, 0.0, 0.0, number(fields[1]), off=here)
             elif current is None:
                 continue
             elif code == b"100" and len(fields) >= 20:
@@ -171,7 +186,7 @@ def parse_apt_dat(path: Path) -> dict[str, Airport]:
                     datum[0] = number(fields[2])
                 elif fields[1] == b"datum_lon":
                     datum[1] = number(fields[2])
-    flush()
+    flush(offset)
     return out
 
 
@@ -187,6 +202,7 @@ class AirportIndex:
         self.root = root
         self._lock = threading.Lock()
         self._airports: dict[str, Airport] = _fallback()
+        self._layouts: dict[str, aptlayout.Layout] = {}
         self.source = "built-in"
         self.loaded = False
 
@@ -214,6 +230,32 @@ class AirportIndex:
                 best = airport
         return best
 
+    def layout(self, icao: str) -> "aptlayout.Layout | None":
+        """The full field - runways, pavement, markings, stands - or None.
+
+        Only airports that came out of an apt.dat have one: the built-in list
+        is positions and nothing else. A handful are kept in memory because
+        the map asks for the same two airports repeatedly, and parsing a big
+        field is tens of milliseconds.
+        """
+        code = (icao or "").strip().upper()
+        with self._lock:
+            hit = self._layouts.get(code)
+            airport = self._airports.get(code)
+        if hit is not None:
+            return hit
+        path = apt_dat_for(self.root)
+        if path is None or airport is None or not airport.size:
+            return None
+        parsed = aptlayout.read_layout(path, airport.off, airport.size)
+        if parsed is None:
+            return None
+        with self._lock:
+            if len(self._layouts) >= 4:
+                self._layouts.pop(next(iter(self._layouts)))
+            self._layouts[code] = parsed
+        return parsed
+
     # --- building ------------------------------------------------------------
 
     def load(self) -> None:
@@ -227,7 +269,9 @@ class AirportIndex:
             stat = path.stat()
         except OSError:
             return
-        stamp = f"{path}:{stat.st_size}:{int(stat.st_mtime)}"
+        # The version prefix retires caches written before the byte offsets
+        # were recorded; without it they would answer "no layout" for ever.
+        stamp = f"v2:{path}:{stat.st_size}:{int(stat.st_mtime)}"
 
         cached = self._read_cache(stamp)
         if cached is not None:
@@ -245,6 +289,7 @@ class AirportIndex:
     def _adopt(self, airports: dict[str, Airport], source: str) -> None:
         with self._lock:
             self._airports = airports
+            self._layouts.clear()
             self.source = source
             self.loaded = True
 
@@ -257,7 +302,8 @@ class AirportIndex:
             return None
         try:
             return {
-                icao: Airport(icao, a["name"], a["lat"], a["lon"], a.get("elev", 0.0))
+                icao: Airport(icao, a["name"], a["lat"], a["lon"], a.get("elev", 0.0),
+                              a.get("off", 0), a.get("size", 0))
                 for icao, a in raw["data"].items()
             }
         except (KeyError, TypeError):
@@ -268,7 +314,9 @@ class AirportIndex:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".json.tmp")
-            payload = {"stamp": stamp, "data": {i: a.to_dict() for i, a in airports.items()}}
+            payload = {"stamp": stamp, "data": {
+                i: {**a.to_dict(), "off": a.off, "size": a.size} for i, a in airports.items()
+            }}
             tmp.write_text(json.dumps(payload), encoding="utf-8")
             tmp.replace(path)
         except OSError:
