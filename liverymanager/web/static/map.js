@@ -191,6 +191,7 @@ let totalNm = 0;
 // The loaded .fms, if any: legs plus the cumulative along-route distance of
 // each one, so progress can follow the actual routing instead of a direct line.
 let plan = null;          // { name, legs: [{ident, lat, lon, ...}], cumNm: [], totalNm }
+let planPts = [];         // its legs as Cartesians, built once when the plan loads
 let planPos = null;       // { flownNm, toGoNm, legIndex, next } for the current fix
 
 // ───────────────────────────────────────────────────────────────── views ──
@@ -491,9 +492,12 @@ function setAircraft(descrip, engines) {
 }
 setAircraft(null, null);
 
-viewer.entities.add({   // where we've actually been
+// A CallbackProperty is re-read, re-projected and re-uploaded to the GPU every
+// frame, and by the end of a flight this line is thousands of points. It only
+// grows once every 1.5 s, so it gets a plain array, replaced when it changes.
+const trailLine = viewer.entities.add({   // where we've actually been
   polyline: {
-    positions: new Cesium.CallbackProperty(() => trail, false),
+    positions: [],
     width: 2.5,
     arcType: Cesium.ArcType.NONE,
     material: CABIN.withAlpha(0.9),
@@ -503,9 +507,7 @@ viewer.entities.add({   // where we've actually been
 const plannedLine = viewer.entities.add({   // origin -> destination great circle
   show: false,
   polyline: {
-    positions: new Cesium.CallbackProperty(() => (originAp && destAp)
-      ? Cesium.Cartesian3.fromDegreesArray([originAp.lon, originAp.lat, destAp.lon, destAp.lat])
-      : [], false),
+    positions: [],          // set in applyRoute; both ends are fixed airports
     width: 1.5,
     arcType: Cesium.ArcType.GEODESIC,
     material: new Cesium.PolylineDashMaterialProperty({ color: SKY.withAlpha(0.55), dashLength: 14 }),
@@ -566,12 +568,13 @@ function drawPlanWaypoints() {
 
 // Positions for the flown (ahead=false) or remaining (ahead=true) part of the
 // route, hinged at the aircraft so the two meet exactly where it is now.
+// This one *is* read every frame — the hinge follows the aircraft — so only the
+// hinge is computed here; the waypoints themselves were projected once.
 function planSlice(legIndex, ahead) {
   if (!plan) return [];
   const here = (render.lat != null)
     ? [Cesium.Cartesian3.fromDegrees(render.lon, render.lat)] : [];
-  const pts = plan.legs.map((w) => Cesium.Cartesian3.fromDegrees(w.lon, w.lat));
-  return ahead ? [...here, ...pts.slice(legIndex + 1)] : [...pts.slice(0, legIndex + 1), ...here];
+  return ahead ? [...here, ...planPts.slice(legIndex + 1)] : [...planPts.slice(0, legIndex + 1), ...here];
 }
 
 function endpoint(getter, color) {
@@ -695,6 +698,7 @@ stream.onmessage = (ev) => {
     lastTrailAt = now;
     trail.push(Cesium.Cartesian3.fromDegrees(s.lon, s.lat, s.elevM));
     if (trail.length > 4000) trail = trail.slice(-4000);
+    trailLine.polyline.positions = trail.slice();
   }
 };
 
@@ -801,6 +805,18 @@ function paint() {
 }
 setInterval(paint, 200);
 
+// The data strip is a panel of solid glass, and the imagery credit underneath
+// it belongs to the globe's stacking context, where no z-index of ours can
+// reach it. So the credit is parked above the strip instead - and the strip
+// grows a row on a narrow window, so publish its height rather than guess it.
+{
+  const strip = document.querySelector('.strip');
+  const publish = () => document.documentElement.style.setProperty(
+    '--strip-h', `${Math.ceil(strip.getBoundingClientRect().height)}px`);
+  new ResizeObserver(publish).observe(strip);
+  publish();
+}
+
 // ───────────────────────────────────────────────────────────────── route ──
 
 async function lookup(icao) {
@@ -820,6 +836,7 @@ async function applyRoute(route) {
       if (res.ok) plan = buildPlanDistances(await res.json());
     } catch { /* fall back to the direct line */ }
   }
+  planPts = plan ? plan.legs.map((w) => Cesium.Cartesian3.fromDegrees(w.lon, w.lat)) : [];
   drawPlanWaypoints();
   routeAhead.show = routeFlown.show = !!plan;
 
@@ -841,6 +858,8 @@ async function applyRoute(route) {
   originDot.show = !!originAp;
   destDot.show = !!destAp;
   plannedLine.show = !plan && !!(originAp && destAp);   // the direct line is the no-plan case
+  plannedLine.polyline.positions = plannedLine.show
+    ? Cesium.Cartesian3.fromDegreesArray([originAp.lon, originAp.lat, destAp.lon, destAp.lat]) : [];
   totalNm = plan ? plan.totalNm : greatCircleNm(originAp, destAp);
 }
 

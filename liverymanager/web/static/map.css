@@ -8,12 +8,20 @@
 
 :root {
   --void:   #06080c;
-  --ink:    #e9eef5;
-  --muted:  #78849a;
-  --dim:    #4a5464;
-  --rule:   rgba(150, 170, 196, .16);
-  --cabin:  #f2a45c;   /* travelled */
-  --sky:    #62a9d6;   /* remaining */
+  --ink:    #f2f6fb;
+  --muted:  #9dabc0;
+  --dim:    #7b8799;
+  --rule:   rgba(160, 180, 208, .18);
+  --cabin:  #ffb469;   /* travelled */
+  --sky:    #7cc0ea;   /* remaining */
+
+  /* The imagery underneath is satellite, so it can be any brightness at all.
+     Type alone never survives that: every readable surface on this page is a
+     panel of dark glass, and these are the three ingredients of one. */
+  --glass:  linear-gradient(to bottom, rgba(7, 10, 15, .82), rgba(7, 10, 15, .6));
+  --frost:  blur(20px) saturate(35%) brightness(.5);
+  --edge:   rgba(168, 190, 216, .22);
+  --lift:   0 12px 34px rgba(0, 0, 0, .45);
 
   --data: 'Barlow Semi Condensed', 'Barlow', 'Roboto Condensed', system-ui, sans-serif;
   --code: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
@@ -36,27 +44,50 @@ html, body {
 #globe { position: fixed; inset: 0; }
 #globe canvas { display: block; }
 
-/* Cesium chrome off, attribution kept but quiet */
-.cesium-viewer-bottom { right: var(--pad) !important; left: auto !important; bottom: 4px !important; }
-.cesium-widget-credits { font: 400 9px/1.4 var(--code); color: rgba(120,132,154,.42) !important; }
+/* Cesium chrome off, attribution kept but quiet. It cannot be lifted over the
+   data strip - it lives inside the globe's own stacking context, so no z-index
+   of ours gets it out - and the licences want it readable, so it sits just
+   above the strip instead. `--strip-h` is measured in map.js. */
+.cesium-viewer-bottom {
+  right: var(--pad) !important; left: auto !important;
+  bottom: calc(var(--strip-h, 150px) + 10px) !important;
+}
+/* Cesium hands the credit out as inline boxes with a hand-tuned baseline
+   offset; the flex row is what stops the logo hanging out of its chip. */
+.cesium-widget-credits {
+  display: inline-flex !important; align-items: center; gap: 7px;
+  font: 400 9px/1.4 var(--code) !important; color: rgba(198, 212, 230, .72) !important;
+  padding: 4px 9px !important; border-radius: 4px;
+  background: rgba(7, 10, 15, .55);
+  -webkit-backdrop-filter: blur(10px) saturate(35%) brightness(.6);
+  backdrop-filter: blur(10px) saturate(35%) brightness(.6);
+}
+.cesium-credit-logoContainer img { height: 13px; width: auto; opacity: .78; vertical-align: middle !important; }
+.cesium-credit-expand-link { cursor: pointer; }
 .cesium-widget-credits a { color: inherit !important; text-decoration: none; }
 
-/* keeps type legible over bright terrain without dimming the globe itself */
+/* Depth behind the glass, and enough shade at the edges that the floating
+   chips out on the map have something to sit against. */
 #vignette {
   position: fixed; inset: 0; pointer-events: none;
   background:
-    linear-gradient(to bottom, rgba(6,8,12,.86) 0, rgba(6,8,12,.36) 14%, transparent 26%),
-    linear-gradient(to top,    rgba(6,8,12,.92) 0, rgba(6,8,12,.42) 18%, transparent 34%);
+    linear-gradient(to bottom, rgba(6,8,12,.55) 0, rgba(6,8,12,.16) 16%, transparent 30%),
+    linear-gradient(to top,    rgba(6,8,12,.62) 0, rgba(6,8,12,.20) 20%, transparent 38%),
+    radial-gradient(120% 90% at 50% 50%, transparent 40%, rgba(6,8,12,.42) 100%);
 }
 
 /* ── route ribbon ─────────────────────────────────────────────────────── */
 
 .ribbon {
-  position: fixed; top: 0; left: 0; right: 0;
-  padding: calc(var(--pad) * .8) var(--pad) 0;
-  padding-top: max(calc(var(--pad) * .8), env(safe-area-inset-top));
+  position: fixed; top: 0; left: 0; right: 0; z-index: 4;
+  padding: calc(var(--pad) * .7) var(--pad) calc(var(--pad) * .55);
+  padding-top: max(calc(var(--pad) * .7), env(safe-area-inset-top));
   display: grid; grid-template-columns: minmax(88px, 1fr) 4fr minmax(88px, 1fr);
   align-items: start; gap: clamp(12px, 2.4vw, 40px);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  border-bottom: 1px solid var(--edge);
+  box-shadow: var(--lift);
 }
 
 .end {
@@ -65,6 +96,8 @@ html, body {
   display: grid; gap: 1px; justify-items: start; text-align: left;
 }
 .end.dest { justify-items: end; text-align: right; }
+.end { border-radius: 4px; transition: background .18s var(--ease); }
+.end:hover { background: rgba(168, 190, 216, .1); box-shadow: 0 0 0 8px rgba(168, 190, 216, .1); }
 .end:focus-visible { outline: 1px solid var(--sky); outline-offset: 6px; }
 
 .icao {
@@ -86,7 +119,7 @@ html, body {
   position: absolute; top: 9px; height: 1px; left: 0;
 }
 .rail-line  { right: 0; background: linear-gradient(to right, rgba(98,169,214,.18), rgba(98,169,214,.5)); }
-.rail-flown { width: 0; background: var(--cabin); box-shadow: 0 0 10px rgba(242,164,92,.45); transition: width .18s linear; }
+.rail-flown { width: 0; background: var(--cabin); box-shadow: 0 0 10px rgba(255,180,105,.55); transition: width .18s linear; }
 .rail-half {
   position: absolute; top: 5px; left: 50%; width: 1px; height: 9px;
   background: var(--rule);
@@ -100,46 +133,58 @@ html, body {
 /* ── camera views ─────────────────────────────────────────────────────── */
 
 .views {
-  position: fixed; left: var(--pad); bottom: clamp(140px, 20vh, 190px);
+  position: fixed; left: var(--pad); bottom: clamp(150px, 21vh, 200px); z-index: 4;
   display: flex; flex-direction: column; gap: 2px;
+  padding: 6px; border-radius: 7px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  border: 1px solid var(--edge);
+  box-shadow: var(--lift), inset 0 1px 0 rgba(214, 230, 248, .07);
 }
 .views button {
   appearance: none; background: none; border: 0; cursor: pointer;
-  padding: 5px 0; text-align: left;
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px 18px 8px 10px; border-radius: 4px; text-align: left;
   font-family: var(--code); font-size: 11px; font-weight: 400;
   letter-spacing: .18em; text-transform: uppercase;
-  color: var(--dim); transition: color .2s var(--ease);
+  color: #c2cddd;
+  transition: color .18s var(--ease), background .18s var(--ease);
 }
-.views button:hover { color: var(--muted); }
-.views button.on { color: var(--cabin); }
-.views button.on::before {
-  content: ''; display: inline-block; width: 14px; height: 1px;
-  background: var(--cabin); vertical-align: middle; margin-right: 8px;
+/* The tick is always in the layout, only sometimes lit, so the label never
+   shifts sideways as the view changes. */
+.views button::before {
+  content: ''; flex: none; width: 2px; height: 11px; border-radius: 1px;
+  background: transparent;
 }
-.views button:not(.on)::before {
-  content: ''; display: inline-block; width: 14px; height: 1px;
-  background: transparent; vertical-align: middle; margin-right: 8px;
-}
-.views button:focus-visible { outline: 1px solid var(--sky); outline-offset: 3px; }
+.views button:hover { background: rgba(168, 190, 216, .12); color: var(--ink); }
+.views button.on { background: rgba(255, 180, 105, .16); color: var(--cabin); }
+.views button.on::before { background: var(--cabin); box-shadow: 0 0 8px rgba(255,180,105,.7); }
+.views button:focus-visible { outline: 1px solid var(--sky); outline-offset: 2px; }
 
 /* ── data strip ───────────────────────────────────────────────────────── */
 
 .strip {
-  position: fixed; left: 0; right: 0; bottom: 0;
-  padding: 0 var(--pad) max(calc(var(--pad) * .9), env(safe-area-inset-bottom));
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 4;
+  padding: 14px var(--pad) max(calc(var(--pad) * .7), env(safe-area-inset-bottom));
+  background: linear-gradient(to top, rgba(7, 10, 15, .86), rgba(7, 10, 15, .62));
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  border-top: 1px solid var(--edge);
+  box-shadow: var(--lift), inset 0 1px 0 rgba(214, 230, 248, .07);
 }
 
 .primary {
   display: grid; grid-template-columns: repeat(4, 1fr);
   gap: clamp(10px, 2vw, 40px);
-  border-top: 1px solid var(--rule); padding-top: 12px;
 }
-.field { display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; align-items: baseline; }
+.field {
+  display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto;
+  align-items: baseline; justify-content: start;
+}
 .label {
   grid-column: 1 / -1;
   font-size: clamp(9px, .82vw, 11px); font-weight: 400;
   letter-spacing: .22em; text-transform: uppercase; color: var(--muted);
-  margin-bottom: 2px;
+  margin-bottom: 3px;
 }
 .value {
   font-size: clamp(30px, 4.4vw, 56px); font-weight: 300; line-height: .92;
@@ -147,13 +192,14 @@ html, body {
 }
 .unit {
   font-family: var(--code); font-size: clamp(9px, .85vw, 11px);
-  color: var(--dim); letter-spacing: .1em; margin-left: 6px; align-self: flex-end;
+  color: var(--muted); letter-spacing: .1em; margin-left: 6px; align-self: flex-end;
   transform: translateY(-2px);
 }
 
 .secondary {
   display: flex; flex-wrap: wrap; gap: 6px clamp(14px, 2.6vw, 40px);
-  margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--rule);
+  margin-top: 14px; padding-top: 11px;
+  border-top: 1px solid var(--rule);
 }
 .secondary span { display: flex; align-items: baseline; gap: 8px; }
 .secondary i {
@@ -162,25 +208,43 @@ html, body {
 }
 .secondary b { font-family: var(--code); font-size: 13px; font-weight: 400; color: var(--ink); }
 
+/* Clear of the ribbon above it: the bar is about 100px tall once the codes,
+   the city names and the local clocks have stacked up. */
 .tail-plate {
-  position: fixed; right: var(--pad); top: calc(var(--pad) * .8 + 62px);
-  font-family: var(--code); font-size: 10px; letter-spacing: .16em;
-  color: var(--dim); text-align: right; white-space: pre-line;
+  position: fixed; right: var(--pad); top: calc(var(--pad) * .7 + 112px);
+  padding: 7px 11px; border-radius: 5px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  border: 1px solid var(--edge);
+  box-shadow: var(--lift), inset 0 1px 0 rgba(214, 230, 248, .07);
+  font-family: var(--code); font-size: 10px; line-height: 1.6; letter-spacing: .16em;
+  color: var(--muted); text-align: right; white-space: pre-line;
 }
+.tail-plate:empty { display: none; }
 
 .status {
   position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
   font-family: var(--code); font-size: 12px; letter-spacing: .2em;
-  text-transform: uppercase; color: var(--muted);
-  padding: 14px 22px; border: 1px solid var(--rule); background: rgba(6,8,12,.8);
+  text-transform: uppercase; color: var(--ink);
+  padding: 15px 24px; border-radius: 6px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  border: 1px solid var(--edge);
+  box-shadow: var(--lift), inset 0 1px 0 rgba(214, 230, 248, .07);
 }
 
 .cam-hint {
-  position: fixed; left: 50%; bottom: calc(var(--pad) + 92px); transform: translateX(-50%);
-  font-family: var(--code); font-size: 11px; letter-spacing: .14em;
-  text-transform: uppercase; color: var(--muted); white-space: nowrap;
-  padding: 9px 16px; border: 1px solid var(--rule); background: rgba(6,8,12,.72);
-  pointer-events: none; animation: hint-in .5s var(--ease) both;
+  position: fixed; left: 50%; bottom: calc(var(--strip-h, 150px) + 16px);
+  transform: translateX(-50%);
+  max-width: min(560px, calc(100vw - var(--pad) * 2)); text-align: center;
+  font-family: var(--code); font-size: 11px; line-height: 1.7; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--muted);
+  padding: 10px 18px; border-radius: 6px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  border: 1px solid var(--edge);
+  box-shadow: var(--lift), inset 0 1px 0 rgba(214, 230, 248, .07);
+  pointer-events: none; animation: hint-in .5s var(--ease) both; z-index: 5;
 }
 @keyframes hint-in { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
@@ -190,7 +254,14 @@ html, body {
   position: fixed; inset: 0; display: grid; place-items: center;
   background: rgba(4, 6, 9, .82); backdrop-filter: blur(10px); z-index: 20;
 }
-.sheet form { width: min(440px, 88vw); }
+.sheet form {
+  width: min(460px, 88vw);
+  padding: clamp(22px, 3vw, 34px); border-radius: 10px;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost);
+  border: 1px solid var(--edge);
+  box-shadow: var(--lift), inset 0 1px 0 rgba(214, 230, 248, .07);
+}
 .sheet h2 {
   margin: 0 0 4px; font-weight: 400; font-size: 26px; letter-spacing: .02em;
 }
@@ -225,6 +296,7 @@ html, body {
   background: none; border: 0; border-bottom: 1px solid var(--rule);
   color: var(--ink); font-family: var(--code); font-size: 26px;
   letter-spacing: .18em; padding: 6px 0; text-transform: uppercase;
+  min-width: 0;
 }
 .sheet input:focus { outline: 0; border-bottom-color: var(--cabin); }
 .sheet input::placeholder { color: rgba(74,84,100,.55); }
@@ -243,8 +315,12 @@ html, body {
 
 @media (max-width: 700px) {
   .primary { grid-template-columns: repeat(2, 1fr); row-gap: 16px; }
-  .views { flex-direction: row; flex-wrap: wrap; left: var(--pad); right: var(--pad); bottom: auto; top: 84px; gap: 4px 14px; }
-  .views button::before { display: none !important; }
+  .views {
+    flex-direction: row; flex-wrap: wrap; justify-content: center;
+    left: var(--pad); right: var(--pad); bottom: auto; top: 96px; gap: 4px;
+  }
+  .views button { padding: 8px 12px; }
+  .views button::before { display: none; }
   .secondary span:nth-child(n+4) { display: none; }
   .tail-plate { display: none; }
   .sheet .inputs { grid-template-columns: 1fr; }
