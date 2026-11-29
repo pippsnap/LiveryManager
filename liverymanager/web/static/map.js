@@ -178,6 +178,11 @@ let terrain = null;                 // the real provider, once it has loaded
 
 function applyTerrain() {
   scene.terrainProvider = (terrainWanted && terrain) ? terrain : flatTerrain;
+  // Every height on the globe just changed; the next pin pass re-probes.
+  for (const chart of charts.values()) chart.probeH = [NaN, NaN, NaN];
+  endHeights.clear();
+  wpCursor = 0;
+  tilesMoved = true;
 }
 
 (ionToken
@@ -194,6 +199,33 @@ if (ionToken) {
       if (labelLayer) viewer.imageryLayers.raiseToTop(labelLayer);   // ion imagery lands late
     })
     .catch(() => console.warn('imagery unavailable for this token'));
+}
+
+// Terrain is on, so `fromDegrees` with no height puts a marker on the
+// ellipsoid - hundreds of metres under the field at any airport above sea
+// level, and it drifts against the terrain-draped chart as the camera moves.
+//
+// Cesium's own CLAMP_TO_GROUND is not the answer: it resolves a marker against
+// whatever tile happened to be loaded when the marker was made and then often
+// never revisits it, which measures out as stands 30-50 m in the air and
+// others still on the ellipsoid.
+//
+// Asking the globe for the height under a point does track the surface being
+// drawn, to within a metre. But it walks the triangles of the terrain tile it
+// lands in and costs about a millisecond, so it can run a few times a second,
+// not a few hundred times a frame: a pass over one field's markers measured
+// four seconds. So a field is probed in three places and its markers are hung
+// on the plane through them - measured across Zurich, Innsbruck, Samedan and
+// Sion, that is the ground to within a metre or so, where one height for the
+// field would be out by eleven.
+function terrainHeight(lon, lat) {
+  return scene.globe.getHeight(Cesium.Cartographic.fromDegrees(lon, lat)) ?? 0;
+}
+
+// A pin is anything with a settable `position` - a label, a dot, an entity -
+// and the place on the ground it belongs to.
+function pin(marker, lon, lat) {
+  return { marker, lon, lat };
 }
 
 const CABIN = Cesium.Color.fromCssColorString('#f2a45c');
@@ -563,13 +595,15 @@ const routeFlown = viewer.entities.add({
 
 // Waypoint dots. Labels only inside ~2500 km so the World view stays readable.
 const wpEntities = [];
+let wpPins = [];
 function drawPlanWaypoints() {
   for (const e of wpEntities) viewer.entities.remove(e);
   wpEntities.length = 0;
+  wpPins = [];
   if (!plan) return;
   for (const [i, w] of plan.legs.entries()) {
     if (i === 0 || i === plan.legs.length - 1) continue;   // endpoints get their own markers
-    wpEntities.push(viewer.entities.add({
+    const wp = viewer.entities.add({
       position: Cesium.Cartesian3.fromDegrees(w.lon, w.lat),
       point: {
         pixelSize: 4,
@@ -587,7 +621,26 @@ function drawPlanWaypoints() {
         style: Cesium.LabelStyle.FILL,
         distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 2.5e6),
       },
-    }));
+    });
+    wpEntities.push(wp);
+    wpPins.push(pin(wp, w.lon, w.lat));
+  }
+  wpCursor = 0;
+  tilesMoved = true;
+}
+
+// The en-route fixes are scattered across a continent, so there is no one
+// probe that places them all, and most of them sit over terrain that has not
+// been loaded yet - which reads as sea level. So they go round in a loop, a
+// couple on each pass, and a fix that was probed too early is picked up on a
+// later lap as the flight brings its ground into view. Nobody can see that
+// happening from cruise.
+let wpCursor = 0;
+function pinSomeWaypoints() {
+  for (let n = 0; n < 2 && wpPins.length; n += 1) {
+    const { marker, lon, lat } = wpPins[wpCursor % wpPins.length];
+    wpCursor = (wpCursor + 1) % wpPins.length;
+    marker.position = Cesium.Cartesian3.fromDegrees(lon, lat, terrainHeight(lon, lat));
   }
 }
 
@@ -602,12 +655,16 @@ function planSlice(legIndex, ahead) {
   return ahead ? [...here, ...planPts.slice(legIndex + 1)] : [...planPts.slice(0, legIndex + 1), ...here];
 }
 
+// The two airport markers are re-read every frame, so the frame only gets to
+// look their height up; the probe behind it happens on the pin tick.
+const endHeights = new Map();          // icao -> metres
+
 function endpoint(getter, color) {
   return viewer.entities.add({
     show: false,
     position: new Cesium.CallbackProperty(() => {
       const a = getter();
-      return a ? Cesium.Cartesian3.fromDegrees(a.lon, a.lat) : undefined;
+      return a ? Cesium.Cartesian3.fromDegrees(a.lon, a.lat, endHeights.get(a.icao) ?? 0) : undefined;
     }, false),
     point: { pixelSize: 6, color, outlineColor: Cesium.Color.fromCssColorString('#06080c'), outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY },
     label: {
@@ -768,6 +825,7 @@ function frame() {
 
   acfEntity.billboard.show = VIEWS[viewKey].acf;
   updateCharts(now);
+  updatePins(now);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -1146,6 +1204,7 @@ function fill(instances, flat, colour) {
 
 function buildChart(d) {
   const prims = new Cesium.PrimitiveCollection();
+  const pins = [];
   const faces = [];
   const decks = [];      // runways and pads, kept apart so they draw on top
   const strokes = [];
@@ -1225,7 +1284,7 @@ function buildChart(d) {
   for (const rwy of d.runways) {
     for (const end of rwy.ends) {
       if (!end.name) continue;
-      labels.add({
+      pins.push(pin(labels.add({
         position: Cesium.Cartesian3.fromDegrees(end.lon, end.lat),
         text: end.name,
         font: '500 13px "IBM Plex Mono", monospace',
@@ -1234,22 +1293,22 @@ function buildChart(d) {
         outlineWidth: 3, style: Cesium.LabelStyle.FILL_AND_OUTLINE,
         distanceDisplayCondition: near(CHART_RANGE_M),
         disableDepthTestDistance: Number.POSITIVE_INFINITY,
-      });
+      }), end.lon, end.lat));
     }
   }
 
   for (const stand of d.starts) {
     const colour = Cesium.Color.fromCssColorString(
       STAND_COLOURS[stand.kind === 'gate' ? 'gate' : stand.kind === 'hangar' ? 'hangar' : 'misc']);
-    dots.add({
+    pins.push(pin(dots.add({
       position: Cesium.Cartesian3.fromDegrees(stand.lon, stand.lat),
       pixelSize: 4, color: colour.withAlpha(0.9),
       outlineColor: Cesium.Color.fromCssColorString('#06080c'), outlineWidth: 1,
       distanceDisplayCondition: near(9000),
       disableDepthTestDistance: Number.POSITIVE_INFINITY,
-    });
+    }), stand.lon, stand.lat));
     if (!stand.name) continue;
-    labels.add({
+    pins.push(pin(labels.add({
       position: Cesium.Cartesian3.fromDegrees(stand.lon, stand.lat),
       text: stand.name,
       font: '400 10px "IBM Plex Mono", monospace',
@@ -1260,11 +1319,11 @@ function buildChart(d) {
       // once is unreadable, and nothing needs them from the air.
       distanceDisplayCondition: near(1500),
       disableDepthTestDistance: Number.POSITIVE_INFINITY,
-    });
+    }), stand.lon, stand.lat));
   }
 
   prims.show = false;
-  return prims;
+  return { prims, pins, probes: probeSpots(pins) };
 }
 
 let chartsWanted = true;
@@ -1280,9 +1339,12 @@ async function ensureChart(icao) {
   // a descent past a string of small airports leaves every one of them on
   // the globe, because each sync started before the last one finished.
   if (!data || charts.has(icao) || !wanted().has(icao)) return;
-  const prims = buildChart(data);
-  charts.set(icao, { data, prims, lat: data.lat, lon: data.lon });
+  const { prims, pins, probes } = buildChart(data);
+  const chart = { data, prims, pins, probes, probeH: [NaN, NaN, NaN],
+                  lat: data.lat, lon: data.lon };
+  charts.set(icao, chart);
   scene.primitives.add(prims);
+  pinChart(chart);
 }
 
 // The field the aircraft is at or approaching. Charts are worth drawing for
@@ -1333,8 +1395,81 @@ function updateCharts(now) {
     const want = chartsWanted && chart.lat != null
       && greatCircleNm({ lat: Cesium.Math.toDegrees(camera.latitude), lon: Cesium.Math.toDegrees(camera.longitude) },
                        { lat: chart.lat, lon: chart.lon }) * 1852 < CHART_RANGE_M;
-    if (chart.prims.show !== want) chart.prims.show = want;
+    if (chart.prims.show === want) continue;
+    chart.prims.show = want;
+    // A field can have been built from a long way off, on terrain that was
+    // still a smooth guess. Re-pin it the moment it is worth looking at.
+    if (want) pinChart(chart);
   }
+}
+
+/* Three spots on the field, as far apart as its own markers are: the two
+ * furthest from each other, then whatever lies furthest off the line between
+ * them, so the triangle has area and the plane through it is defined. */
+function probeSpots(pins) {
+  if (pins.length < 3) return pins.length ? [pins[0], pins[0], pins[0]] : [];
+  const gap = (p, q) => (p.lon - q.lon) ** 2 + (p.lat - q.lat) ** 2;
+  const furthestFrom = (from) => pins.reduce((best, p) => (gap(p, from) > gap(best, from) ? p : best));
+  const a = furthestFrom(pins[0]);
+  const b = furthestFrom(a);
+  const offLine = (p) => Math.abs((b.lon - a.lon) * (p.lat - a.lat) - (b.lat - a.lat) * (p.lon - a.lon));
+  return [a, b, pins.reduce((best, p) => (offLine(p) > offLine(best) ? p : best))];
+}
+
+/** Hang every marker on a field from the plane the field is drawn on. */
+function pinChart(chart) {
+  const [a, b, c] = chart.probes;
+  if (!a) return;
+  const ha = terrainHeight(a.lon, a.lat);
+  const hb = terrainHeight(b.lon, b.lat);
+  const hc = terrainHeight(c.lon, c.lat);
+  const was = chart.probeH;
+  if (Math.abs(ha - was[0]) < 0.5 && Math.abs(hb - was[1]) < 0.5 && Math.abs(hc - was[2]) < 0.5) {
+    return;                                     // the ground under it has not moved
+  }
+  chart.probeH = [ha, hb, hc];
+
+  // The plane, in degrees of lon and lat. A degenerate triangle - one stand, or
+  // three in a row - leaves the field flat at the first probe's height.
+  const x1 = b.lon - a.lon, y1 = b.lat - a.lat;
+  const x2 = c.lon - a.lon, y2 = c.lat - a.lat;
+  const det = x1 * y2 - x2 * y1;
+  const dLon = det && ((hb - ha) * y2 - (hc - ha) * y1) / det;
+  const dLat = det && ((hc - ha) * x1 - (hb - ha) * x2) / det;
+  // One probe landing on a hangar roof or a berm must not tilt the whole field
+  // off the map, so nothing strays far outside the heights actually measured.
+  const lo = Math.min(ha, hb, hc) - 25, hi = Math.max(ha, hb, hc) + 25;
+
+  for (const p of chart.pins) {
+    const h = clamp(ha + dLon * (p.lon - a.lon) + dLat * (p.lat - a.lat), lo, hi);
+    p.marker.position = Cesium.Cartesian3.fromDegrees(p.lon, p.lat, h);
+  }
+}
+
+// Terrain refines as the camera moves, and the ground under a field can come
+// up or down by tens of metres as it does, so everything pinned to it is
+// re-probed once a second. Not on the tile-load event: that never reports an
+// empty queue while the camera keeps moving, which is exactly when the ground
+// is changing. The event only says that something arrived - a still scene with
+// its tiles in probes nothing at all.
+let tilesMoved = true;
+scene.globe.tileLoadProgressEvent.addEventListener(() => { tilesMoved = true; });
+
+function pinsWanted() {
+  if (tilesMoved) return true;
+  return [originAp, destAp].some((ap) => ap && !endHeights.has(ap.icao));
+}
+
+let lastPin = 0;
+function updatePins(now) {
+  if (now - lastPin < 1000 || !pinsWanted()) return;
+  lastPin = now;
+  tilesMoved = false;
+  for (const chart of charts.values()) if (chart.prims.show) pinChart(chart);
+  for (const ap of [originAp, destAp]) {
+    if (ap) endHeights.set(ap.icao, terrainHeight(ap.lon, ap.lat));
+  }
+  pinSomeWaypoints();
 }
 
 // ───────────────────────────────────────────────────────── airport card ──
