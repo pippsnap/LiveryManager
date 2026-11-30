@@ -43,6 +43,10 @@
     <g id="i-sheet"><rect x="4.5" y="3.5" width="15" height="17" rx="1.5"/><path d="M4.5 9h15M4.5 14.5h15M10 9v11.5"/></g>
     <g id="i-chevron"><path d="M14.5 6 8.5 12l6 6"/></g>
     <g id="i-star"><path d="M12 4l2.5 5.1 5.6.8-4 3.9.9 5.6-5-2.6-5 2.6.9-5.6-4-3.9 5.6-.8z"/></g>
+    <g id="i-map"><path d="M9 4.5 3.5 6.6v12.9L9 17.4l6 2.1 5.5-2.1V4.5L15 6.6z"/><path d="M9 4.5v12.9M15 6.6v12.9"/></g>
+    <g id="i-tv"><rect x="3.5" y="4.5" width="17" height="12" rx="1.5"/><path d="M8.5 20h7M12 16.5V20"/></g>
+    <g id="i-target"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></g>
+    <g id="i-layers"><path d="M12 4 3.5 8.5 12 13l8.5-4.5z"/><path d="M3.5 12.5 12 17l8.5-4.5"/><path d="M3.5 16.5 12 21l8.5-4.5"/></g>
     <g id="i-distance"><path d="M4 17.5h16M4 15v5M20 15v5"/><path d="M8 11.5 12 4l4 7.5"/></g>
   </defs>
 </svg>
@@ -110,7 +114,8 @@
 
     <nav class="nav-list">
       <button class="nav-item" data-view="dashboard"><svg class="ic" viewBox="0 0 24 24"><use href="#i-gauge"/></svg><span>Dashboard</span></button>
-      <button class="nav-item" data-view="map"><svg class="ic" viewBox="0 0 24 24"><use href="#i-globe"/></svg><span>Live Map</span></button>
+      <button class="nav-item" data-view="live"><svg class="ic" viewBox="0 0 24 24"><use href="#i-map"/></svg><span>Live Map</span></button>
+      <button class="nav-item" data-view="map"><svg class="ic" viewBox="0 0 24 24"><use href="#i-tv"/></svg><span>Infotainment</span></button>
 
       <div class="nav-group">My Flights</div>
       <button class="nav-item" data-view="plan"><svg class="ic" viewBox="0 0 24 24"><use href="#i-route"/></svg><span>Plan a Flight</span><i class="nav-dot hidden" id="nav-plan-dot"></i></button>
@@ -147,7 +152,7 @@
           </div>
           <div class="page-actions">
             <button class="btn" data-goto="plan"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-route"/></svg>Plan a flight</button>
-            <button class="btn primary" data-goto="map"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-globe"/></svg>Live map</button>
+            <button class="btn primary" data-goto="live"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-map"/></svg>Live map</button>
           </div>
         </header>
 
@@ -163,10 +168,27 @@
     </section>
 
     <!-- ======================= LIVE MAP ======================= -->
-    <!-- The moving map is a page of its own: Cesium carries a lot of global CSS
-         and wants the whole viewport. It loads the first time this view is
-         opened, not on boot. -->
-    <section class="view view-flush" id="view-map" data-title="Live Map">
+    <!-- A flat chart of the flight: the track flown, the route filed, and the
+         airport drawn from apt.dat when you are on it. Light enough to leave
+         open all flight. -->
+    <section class="view view-flush" id="view-live" data-title="Live Map">
+      <div class="live">
+        <div id="live-map" class="live-map"><div class="map-fallback" id="live-fallback">Loading map…</div></div>
+        <aside class="live-panel" id="live-panel"></aside>
+        <div class="live-tools">
+          <button class="btn" id="live-follow" title="Keep the aircraft in the middle"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-target"/></svg><span>Follow</span></button>
+          <button class="btn" id="live-airport" title="Zoom to the airport you are at, or the next one"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-pin"/></svg><span>Airport</span></button>
+          <button class="btn" id="live-route" title="Show the whole route"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-route"/></svg><span>Route</span></button>
+          <button class="btn" id="live-base" title="Switch between the map and satellite imagery"><svg class="ic sm" viewBox="0 0 24 24"><use href="#i-layers"/></svg><span>Satellite</span></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= INFOTAINMENT ======================= -->
+    <!-- The seatback map is a page of its own: Cesium carries a lot of global
+         CSS and wants the whole viewport. It loads the first time this view
+         is opened, not on boot. -->
+    <section class="view view-flush" id="view-map" data-title="Infotainment">
       <iframe id="map-frame" title="Moving map" allow="fullscreen"></iframe>
     </section>
 
@@ -394,5 +416,6 @@
 
 <script src="/static/app.js"></script>
 <script src="/static/ops.js"></script>
+<script src="/static/live.js"></script>
 </body>
 </html>

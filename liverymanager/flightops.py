@@ -374,6 +374,12 @@ class FlightOps:
             "briefing": self.flightmap.briefing(),
         }
 
+    def flight_track(self) -> list:
+        """The points flown so far, for the live map to draw behind the aircraft."""
+        with self._lock:
+            flight = self.tracker.flight
+            return list(flight.get("track") or []) if flight else []
+
     # --- what the dashboard reads --------------------------------------------
 
     def _here_airport(self, snap: dict) -> dict | None:
@@ -398,7 +404,7 @@ class FlightOps:
             "sim": {k: snap.get(k) for k in (
                 "connected", "stale", "source", "note", "lat", "lon", "altFt", "aglFt", "gsKt",
                 "iasKt", "vsFpm", "hdgTrue", "track", "oatC", "windKt", "windDir", "paused",
-                "onGround", "acf", "tail", "acfIcao", "fuelKg", "parkBrake", "engRunning",
+                "onGround", "acf", "model", "tail", "acfIcao", "fuelKg", "parkBrake", "engRunning",
                 "engines", "zuluSec")},
             "tracking": self.config.track_flights,
             "tracker": tracker,

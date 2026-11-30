@@ -24,6 +24,7 @@ import time
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+from .aircraft_types import TYPE_NAMES, model_name
 from .wsclient import WebSocket, WebSocketError
 
 MS_TO_KT = 1.943844
@@ -63,6 +64,9 @@ REFS: dict[str, tuple[str, ...]] = {
     "tail": ("sim/aircraft/view/acf_tailnum",),
     "engines": ("sim/aircraft/engine/acf_num_engines",),
     "acfIcao": ("sim/aircraft/view/acf_ICAO",),
+    # The add-on's own name, "ToLiSs A320 Hi Def": with acf_ICAO, what the
+    # readable model name is made from (see aircraft_types.py).
+    "acfUiName": ("sim/aircraft/view/acf_ui_name",),
     # What the flight tracker needs to tell a parked aircraft from a taxiing
     # one, and to log fuel and the landing. All listed in the sim's own
     # Resources/plugins/DataRefs.txt - see docs/XPLANE_LIVERIES.md.
@@ -73,7 +77,7 @@ REFS: dict[str, tuple[str, ...]] = {
 }
 
 #: String datarefs arrive base64-encoded and NUL-padded.
-STRING_KEYS = ("acf", "tail", "acfIcao")
+STRING_KEYS = ("acf", "tail", "acfIcao", "acfUiName")
 
 RECONNECT_SECONDS = 3.0
 #: No packet for this long means the sim is paused, gone, or the aircraft was
@@ -222,6 +226,9 @@ class SimLink:
             "tail": _decode_string(raw.get("tail")),
             "engines": raw.get("engines"),
             "acfIcao": _decode_string(raw.get("acfIcao")),
+            "acfUiName": _decode_string(raw.get("acfUiName")),
+            "model": model_name(_decode_string(raw.get("acfIcao")), _decode_string(raw.get("acfUiName")),
+                                _decode_string(raw.get("acf"))),
             "fuelKg": num("fuelKg") if "fuelKg" in raw else None,
             "parkBrake": num("parkBrake") if "parkBrake" in raw else None,
             "engRunning": _running_engines(raw.get("engRunning"), raw.get("engines")),
@@ -387,6 +394,8 @@ class SimLink:
                 return base + (t - t_land - rollout) * taxi_kt / 3600, taxi_kt, elev[1], 0.0, True, 0.0
             return base + taxi_in * taxi_kt / 3600, 0.0, elev[1], 0.0, True, 1.0
 
+        # The type code that goes with --acf, so the two never disagree.
+        mock_icao = next((code for code, name in TYPE_NAMES.items() if name == self.mock_acf), "")
         elapsed = 0.0
         clock = 36000.0
         fuel = 21000.0
@@ -431,7 +440,8 @@ class SimLink:
                 "paused": 0, "onGround": 1 if on_ground else 0,
                 "acf": base64.b64encode(self.mock_acf.encode()).decode(),
                 "tail": base64.b64encode(b"HB-IFE").decode(),
-                "acfIcao": base64.b64encode(b"B738").decode(),
+                "acfIcao": base64.b64encode(mock_icao.encode()).decode(),
+                "acfUiName": base64.b64encode(self.mock_acf.encode()).decode(),
                 "engines": self.mock_engines,
                 "engRunning": [1 if running else 0] * self.mock_engines + [0] * (16 - self.mock_engines),
                 "fuelKg": fuel,

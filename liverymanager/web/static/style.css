@@ -402,6 +402,53 @@ table.data td.id { font-weight: 600; font-family: var(--mono); }
 .leaflet-tooltip.apt-tip { background: var(--panel); color: var(--text); border: 1px solid var(--line-bright); box-shadow: var(--shadow-sm); font-size: 12px; }
 .leaflet-tooltip.apt-tip::before { display: none; }
 
+/* ---------- live map ---------- */
+
+.live { position: relative; flex: 1; min-width: 0; height: 100%; }
+.live-map { position: absolute; inset: 0; background: #111316; isolation: isolate; }
+.live-panel {
+  position: absolute; top: 16px; left: 58px; z-index: 5; width: 310px; max-height: calc(100% - 32px); overflow-y: auto;
+  background: #1b1d21eb; border: 1px solid var(--line); border-radius: var(--r-lg); padding: 14px 16px;
+  box-shadow: var(--shadow-sm); backdrop-filter: blur(6px);
+}
+.lp-route { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 600; letter-spacing: .02em; }
+.lp-route svg { color: var(--accent); }
+.lp-route .chip-tag { margin-left: auto; font-size: 12px; letter-spacing: 0; }
+.lp-sub { color: var(--text-2); font-size: 12.5px; margin: 4px 0 12px; }
+.lp-bar { height: 5px; border-radius: 3px; background: var(--panel-3); overflow: hidden; }
+.lp-bar i { display: block; height: 100%; background: var(--accent); box-shadow: 0 0 10px #4ea1f380; }
+.lp-dist { display: flex; justify-content: space-between; font-size: 12px; color: var(--text-2); margin: 6px 0 12px; font-variant-numeric: tabular-nums; }
+.lp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.lp-tiles .tile { padding: 8px 10px; }
+.lp-tiles .tile .v { font-size: 16px; }
+.lp-next { margin-top: 10px; font-size: 12.5px; color: var(--text-2); }
+.lp-next b { color: var(--text); }
+.live-tools { position: absolute; right: 16px; bottom: 28px; z-index: 5; display: flex; gap: 8px; }
+.live-tools .btn { background: #1b1d21eb; backdrop-filter: blur(6px); }
+.live-tools .btn.primary { background: var(--accent-strong); }
+
+.ac-marker { background: none; border: 0; }
+.ac-rot { width: 30px; height: 30px; transform-origin: 50% 50%; }
+.ac-rot svg { display: block; fill: #ffcc33; stroke: #1a1300; stroke-width: 1.1; stroke-linejoin: round; filter: drop-shadow(0 1px 3px #000c); }
+
+/* Chart labels appear only once they are legible: fixes from zoom 7,
+   runway numbers from 13, stand names from 17 (see syncCharts). */
+.leaflet-tooltip.fix-label, .leaflet-tooltip.stand-label {
+  background: none; border: 0; box-shadow: none; padding: 0; font-size: 10.5px; font-weight: 600;
+  text-shadow: 0 0 3px #000, 0 0 3px #000; display: none;
+}
+.leaflet-tooltip.fix-label { color: #f0b8fb; }
+.leaflet-tooltip.stand-label { color: #bfe2f7; }
+.leaflet-tooltip.fix-label::before, .leaflet-tooltip.stand-label::before { display: none; }
+.z-fix .leaflet-tooltip.fix-label, .z-stand .leaflet-tooltip.stand-label { display: block; }
+.rwy-label {
+  display: none; width: auto !important; height: auto !important; padding: 1px 5px; border-radius: 3px;
+  background: #000000c8; color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap;
+  transform: translate(-50%, -50%); border: 1px solid #ffffff55;
+}
+.z-rwy .rwy-label { display: inline-block; }
+.live-map .leaflet-top.leaflet-left { top: auto; bottom: 28px; }
+
 /* ---------- fleet ---------- */
 
 .fleet-tools { flex: 1; justify-content: flex-end; }

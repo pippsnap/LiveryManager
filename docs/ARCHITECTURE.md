@@ -93,7 +93,9 @@ say) means implementing exactly one interface.
 | `fleet.py` | Airframes in `fleet.json`, and reading a registration and airline out of a livery's name. |
 | `flightops.py` | The facade over those three and SimBrief: the sampler and poller threads, and filling a flight in from the plan and the airframe. |
 | `jsonstore.py` | Atomic JSON writes; a damaged file is set aside, never overwritten. |
-| `web/static/ops.js` | Dashboard, Plan a Flight, Logbook, Fleet and Settings. Leaflet is loaded from unpkg the first time a map is shown. |
+| `web/static/ops.js` | Dashboard, Plan a Flight, Logbook, Fleet and Settings. Leaflet is loaded from unpkg, pinned by hash, the first time a map is shown. |
+| `web/static/live.js` | The Live Map: the aircraft from `/api/map/stream`, the track from `/api/flight/track`, the filed route, and airport charts from `/api/map/layout`. |
+| `aircraft_types.py` | ICAO type designators spelled out, and the readable model name the map and logbook show. |
 
 ## Decisions worth knowing
 
@@ -178,6 +180,14 @@ deleting a flight cannot leave them wrong.
 at once on the ground; airborne it is held and applied when the flight is
 logged. Pressing *Check SimBrief now* is the user saying they mean it, and
 applies immediately.
+
+**Two maps, one stream.** The Live Map (Leaflet, in the shell) and the
+Infotainment map (Cesium, in a frame) both read `/api/map/stream`. Each opens
+it only while it is on screen, and the Cesium frame is not even created
+until Infotainment is first opened, so a flight spent on the flat chart never
+loads the globe. Airport charts on the Live Map are drawn on a canvas
+renderer from the same `apt.dat` layout the globe uses, only from zoom 12 in,
+and only the last six are kept.
 
 **The simulated flight has its own logbook.** `--mock` runs `FlightOps` with
 a `state_dir`, so the flights it logs and its flight in progress live in

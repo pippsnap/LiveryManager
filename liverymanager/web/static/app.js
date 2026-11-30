@@ -911,7 +911,7 @@ function wireDownloads() {
    stays, because tearing the frame down would drop the stream and lose the
    trail behind the aircraft. */
 
-const VIEWS = ["dashboard", "map", "plan", "logbook", "fleet", "liveries", "settings"];
+const VIEWS = ["dashboard", "live", "map", "plan", "logbook", "fleet", "liveries", "settings"];
 
 /* Open the setup screen from Settings, to point the app at another install. */
 async function openSetup() {

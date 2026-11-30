@@ -88,6 +88,14 @@ The sidebar has the rest.
   distance flown, the landing rate and G, bounces, the highest altitude and
   the track. Taxiing out and back without taking off is not logged. Closing
   the app mid-flight is fine: the flight is saved and picked up again.
+* **Live Map** follows the flight on a flat chart: the route you filed, the
+  track you have flown, the aircraft, and a panel with progress, time to go,
+  arrival time and the next fix. On the ground it opens on the airport,
+  drawn from your own scenery's `apt.dat` — pavement, runways, taxi lines,
+  hold-short bars and every stand by name — and any airport you zoom into is
+  drawn the same way. Satellite imagery is a click away.
+* **Infotainment** is the seatback moving map described below. Both maps
+  can be used in the same flight; each only runs while it is on screen.
 * **My Logbook** shows every flight on a world map with totals, search and
   sorting. Open a flight for its track, times and landing; correct any field,
   add flights by hand, or export the lot as CSV.
@@ -112,7 +120,7 @@ on Windows, `~/.local/share/liverymanager` on Linux): `logbook.json`,
 
 ## The moving map
 
-The app also flies with you. Switch to **Map** in the top bar and you get a
+The app also flies with you. Switch to **Infotainment** in the sidebar and you get a
 seatback-style moving map of the flight in progress: a Cesium globe over
 satellite imagery, the route ribbon with times at both ends, and the readouts
 a cabin screen shows — altitude, ground speed, outside air, time to

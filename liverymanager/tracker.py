@@ -317,7 +317,7 @@ class FlightTracker:
         self.flight = {
             "out_at": now, "off_at": now if airborne else None, "on_at": None, "in_at": None,
             "origin": origin, "joined_airborne": airborne,
-            "acf": s.get("acf"), "tail": s.get("tail"), "acf_icao": s.get("acfIcao"),
+            "acf": s.get("model") or s.get("acf"), "tail": s.get("tail"), "acf_icao": s.get("acfIcao"),
             "block_sec": 0.0, "air_sec": 0.0, "distance_nm": 0.0, "max_alt_ft": 0.0,
             "fuel_out_kg": fuel, "fuel_off_kg": fuel if airborne else None,
             "fuel_now_kg": fuel, "fuel_on_kg": None,

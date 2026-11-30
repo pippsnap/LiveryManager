@@ -839,3 +839,70 @@ class LiveSimTests(InstallTestCase):
         self.assertEqual(ops.live()["here"]["icao"], "LSZH")
         self.link.state = {"connected": True, "lat": 47.46, "lon": 8.55, "onGround": False}
         self.assertIsNone(ops.live()["here"])
+
+
+class ModelNameTests(InstallTestCase):
+    def test_the_type_code_names_the_model(self):
+        from liverymanager.aircraft_types import model_name
+        # What the ToLiSs A320neo reports, verified against X-Plane 12.4.4.
+        self.assertEqual(model_name("A20N", "ToLiSs A320 Hi Def", "A320 with high fidelity system modelling"),
+                         "Airbus A320neo")
+
+    def test_an_unknown_type_falls_back_to_the_add_on_name_without_its_variant(self):
+        from liverymanager.aircraft_types import model_name
+        self.assertEqual(model_name("ZZZZ", "ToLiSs A319 XP11 Hi Def", "blurb"), "ToLiSs A319")
+        self.assertEqual(model_name(None, None, "Cessna Skyhawk"), "Cessna Skyhawk")
+        self.assertIsNone(model_name(None, None, None))
+
+    def test_the_snapshot_carries_the_model(self):
+        import base64
+        from liverymanager.simlink import SimLink
+        link = SimLink()
+        enc = lambda text: base64.b64encode(text.encode() + b"\0\0").decode()
+        link._set({"acf": enc("A320 with high fidelity system modelling"), "acfIcao": enc("A20N"),
+                   "acfUiName": enc("ToLiSs A320 Hi Def")})
+        self.assertEqual(link.snapshot()["model"], "Airbus A320neo")
+
+    def test_the_mock_reports_the_type_that_goes_with_its_name(self):
+        import time
+        from liverymanager.simlink import SimLink
+        link = SimLink(mock=True, mock_speed=50, mock_acf="Airbus A330-300")
+        link.start()
+        try:
+            for _ in range(50):
+                if link.snapshot()["lat"] is not None:
+                    break
+                time.sleep(0.05)
+            state = link.snapshot()
+        finally:
+            link.stop()
+        self.assertEqual(state["acfIcao"], "A333")
+        self.assertEqual(state["model"], "Airbus A330-300")
+
+
+class LiveMapApiTests(InstallTestCase):
+    def setUp(self):
+        super().setUp()
+        self.flightmap = FlightMap(root=self.root)
+        self.flightmap.airports.load()
+        self.flightmap.link = FakeLink()
+        self.ops = FlightOps(self.library(), self.flightmap, fetch=lambda pid: OFP)
+        self.api = Api(self.ops.library, threading.Event(), self.flightmap, self.ops)
+
+    def test_the_airport_under_the_map(self):
+        self.assertEqual(self.api.map_near({"lat": ["47.41"], "lon": ["8.51"]})["icao"], "LSZH")
+        from liverymanager.actions import ActionError
+        for query in ({"lat": ["0"], "lon": ["0"]}, {"lat": ["x"], "lon": ["1"]}, {"lat": ["99"], "lon": ["1"]}):
+            with self.assertRaises(ActionError):
+                self.api.map_near(query)
+
+    def test_the_track_flown_so_far(self):
+        self.assertEqual(self.ops.flight_track(), [])
+        f = Flight(_Through(self.ops))
+        self.ops.tracker.nearest = nearest
+        f.park_at_origin()
+        f.taxi_out()
+        f.take_off()
+        track = self.ops.flight_track()
+        self.assertGreaterEqual(len(track), 2)
+        self.assertEqual(len(track[0]), 3)           # lat, lon, altitude

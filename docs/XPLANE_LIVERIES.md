@@ -414,6 +414,14 @@ developer's Windows install), rather than taken from memory:
 | `sim/flightmodel/engine/ENGN_running` | int[16] | boolean | "parked": engines off |
 | `sim/flightmodel/forces/g_nrml` | float | G | touchdown load |
 | `sim/aircraft/view/acf_ICAO` | byte[40] | string | the type, for the logbook |
+| `sim/aircraft/view/acf_ui_name` | byte[250] | string | the add-on's name, for the model name |
+
+Which name to show: on the developer's install the ToLiSs A320neo reports
+`acf_descrip` = "A320 with high fidelity system modelling" (the author's
+blurb), `acf_ui_name` = "ToLiSs A320 Hi Def" (the add-on and its rendering
+variant), and `acf_ICAO` = "A20N". None of them is the model on its own, so
+`aircraft_types.model_name` spells a known designator out ("Airbus A320neo")
+and otherwise uses the UI name without its variant suffix.
 
 `m_fuel_total` is in kilograms. Its neighbour `sim/aircraft/weight/acf_m_fuel_tot`
 is documented in the same file as "appears to be in lbs" — it is the

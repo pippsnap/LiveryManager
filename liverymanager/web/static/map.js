@@ -966,7 +966,7 @@ function paint() {
     $('railPlane').style.left = `${f * 100}%`;
   }
 
-  $('tailPlate').textContent = [s.acf, s.tail].filter(Boolean).join('\n');
+  $('tailPlate').textContent = [s.model || s.acf, s.tail].filter(Boolean).join('\n');
   setAircraft(s.acf, s.engines);
 
   const status = $('status');

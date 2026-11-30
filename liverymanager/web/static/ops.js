@@ -259,7 +259,7 @@ function renderDashFlight() {
   if (briefMatches && brief.flightNumber) chips.push(`<span class="chip-tag accent"><b>${esc(brief.flightNumber)}</b></span>`);
   if (live.airframe) chips.push(`<span class="chip-tag">${icon("plane", "ic xs")}<b>${esc(live.airframe.registration)}</b>${esc(live.airframe.type || "")}</span>`);
   else if (sim.tail) chips.push(`<span class="chip-tag">${icon("plane", "ic xs")}<b>${esc(sim.tail)}</b>${esc(sim.acfIcao || "")}</span>`);
-  if (sim.acf) chips.push(`<span class="chip-tag">${esc(sim.acf)}</span>`);
+  if (sim.model || sim.acf) chips.push(`<span class="chip-tag">${esc(sim.model || sim.acf)}</span>`);
   if (!live.tracking) chips.push(`<span class="chip-tag" style="color:var(--amber)">Logging off</span>`);
 
   const used = flight && flight.fuel_used_kg;
@@ -293,7 +293,7 @@ function renderDashFlight() {
         As soon as the aircraft moves, the flight is tracked and logged when you park at the gate.</p>`
       : `<div class="phases">${steps}</div><div class="tiles">${tiles}</div>`}
     <div class="panel-actions">
-      <button class="btn primary" data-act="map">${icon("globe")}Live map</button>
+      <button class="btn primary" data-act="map">${icon("map")}Live map</button>
       ${waiting && state.info && state.info.xplane && state.info.xplane.available && !state.info.xplane.running
         ? `<button class="btn" data-act="launch">${icon("play")}Start X-Plane</button>` : ""}
       <span class="grow"></span>
@@ -435,7 +435,7 @@ function wireDashboard() {
     const button = e.target.closest("[data-act]");
     if (!button) return;
     const act = button.dataset.act;
-    if (act === "map") return showView("map");
+    if (act === "map") return showView("live");
     if (act === "launch") return $("#launch-btn").click();
     if (act === "discard" && !confirm("Stop tracking this flight without logging it?")) return;
     if (act === "finish" && !confirm("End the flight here and write it to the logbook?")) return;
@@ -588,7 +588,7 @@ function renderPlanOfp() {
         ${tile("LDW", wt(w.est_ldw), unit())}
         ${tile("Passengers", nf(w.pax_count))}
       </div>
-      <div class="panel-actions"><button class="btn primary" data-goto="map">${icon("globe")}Show on live map</button></div>
+      <div class="panel-actions"><button class="btn primary" data-goto="live">${icon("map")}Show on live map</button></div>
     </div>
     <div class="panel"><div class="panel-title">Schedule</div>
       <div class="tiles">

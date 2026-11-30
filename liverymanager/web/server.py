@@ -258,6 +258,21 @@ class Api:
             raise ActionError("No airport near the aircraft.")
         return airport.to_dict()
 
+    def map_near(self, query: dict) -> dict:
+        """The airport at a point on the live map, for drawing its chart.
+        Tight on purpose: this is asked as the user scrolls, close in."""
+        try:
+            lat = float((query.get("lat") or [""])[0])
+            lon = float((query.get("lon") or [""])[0])
+        except ValueError:
+            raise ActionError("Give a latitude and longitude.") from None
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ActionError("That position is not on Earth.")
+        airport = self.map.airports.nearest(lat, lon, within_deg=0.15)
+        if airport is None:
+            raise ActionError("No airport here.")
+        return airport.to_dict()
+
     def map_layout(self, query: dict) -> dict:
         icao = (query.get("icao") or [""])[0]
         layout = self.map.layout(icao)
@@ -545,12 +560,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"plans": self.api.map_plans(query)})
             if path == "/api/map/plan":
                 return self._json(self.api.map_plan(query))
+            if path == "/api/map/near":
+                return self._json(self.api.map_near(query))
             if path == "/api/map/layout":
                 return self._json(self.api.map_layout(query))
             if path == "/api/map/briefing":
                 return self._json(self.api.map_briefing(query))
             if path == "/api/live":
                 return self._json(self.api.live(query))
+            if path == "/api/flight/track":
+                return self._json({"track": self.api.ops.flight_track()})
             if path == "/api/logbook":
                 return self._json(self.api.logbook(query))
             if path == "/api/logbook.csv":
