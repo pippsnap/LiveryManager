@@ -162,8 +162,11 @@ class InstallTestCase(unittest.TestCase):
         base = Path(self._tmp.name)
         self.root = make_install(base / "X-Plane 12")
 
-        # Keep the real user config untouched.
-        self._env_backup = {k: os.environ.get(k) for k in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME")}
+        # Keep the real user config untouched. Windows keeps it under
+        # APPDATA/LOCALAPPDATA rather than the XDG folders, so both sets are
+        # redirected - otherwise the suite writes into the developer's config.
+        self._env_backup = {k: os.environ.get(k) for k in (
+            "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA")}
         for key in self._env_backup:
             os.environ[key] = str(base / key.lower())
 

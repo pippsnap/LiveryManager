@@ -14,6 +14,7 @@ plan there is picked up by ``fms.list_plans`` like any other.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -57,6 +58,20 @@ def plans_dir() -> Path:
 
 # --- fetching ---------------------------------------------------------------
 
+class _StayOnSimBrief(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only within SimBrief. The poller fetches on a timer,
+    so a response that points elsewhere is refused, not chased."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        host = urllib.parse.urlparse(newurl).hostname or ""
+        if host not in _HOSTS:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_StayOnSimBrief)
+
+
 def fetch(pilot_id: str, timeout: float = _TIMEOUT) -> dict:
     """The pilot's latest OFP as SimBrief's own JSON.
 
@@ -71,7 +86,7 @@ def fetch(pilot_id: str, timeout: float = _TIMEOUT) -> dict:
 
     request = urllib.request.Request(url, headers={"User-Agent": "LiveryManager"})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             raw = response.read(20_000_000)
     except urllib.error.HTTPError as exc:
         # SimBrief answers 400 with the reason in the body, which is more
@@ -271,10 +286,15 @@ def briefing(data: dict) -> Briefing:
     )
 
 
+def _code(airport: dict | None) -> str:
+    """An airport code fit for a file name. It comes off the network, so
+    anything but 3-4 letters and digits is replaced, never used in a path."""
+    code = str((airport or {}).get("icao") or "").upper()
+    return code if re.fullmatch(r"[A-Z0-9]{3,4}", code) else "XXXX"
+
+
 def plan_name(origin: dict | None, dest: dict | None) -> str:
-    adep = (origin or {}).get("icao") or "????"
-    ades = (dest or {}).get("icao") or "????"
-    return f"SimBrief {adep}-{ades}"
+    return f"SimBrief {_code(origin)}-{_code(dest)}"
 
 
 # --- writing the plan out ---------------------------------------------------
@@ -326,18 +346,13 @@ def _target(name: str) -> Path:
 
 def save(brief: Briefing) -> Path:
     """Write the plan and the briefing into the app's data folder."""
+    from .jsonstore import write_text
+
     plans_dir().mkdir(parents=True, exist_ok=True)
     path = _target(brief.plan_name or "SimBrief")
-    tmp = path.with_suffix(".fms.tmp")
-    tmp.write_text(to_fms(brief), encoding="utf-8")
-    tmp.replace(path)
+    write_text(path, to_fms(brief))
     brief.plan_name = path.stem
-
-    store = briefing_file()
-    store.parent.mkdir(parents=True, exist_ok=True)
-    tmp = store.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(brief.to_dict()), encoding="utf-8")
-    tmp.replace(store)
+    write_text(briefing_file(), json.dumps(brief.to_dict()))
     return path
 
 

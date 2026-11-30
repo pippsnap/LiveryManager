@@ -10,6 +10,8 @@ python3 -m liverymanager status
 # the moving map, flying a simulated leg so X-Plane is not needed
 python3 -m liverymanager web --mock --speed 400
 python3 -m liverymanager web --mock --acf "Airbus A330-300" --engines 2
+# --mock flies gate to gate - taxi, flight, landing, parking - so the
+# tracker logs a flight each cycle: at --speed 400 that is about a minute.
 ```
 
 No virtualenv or install step is needed — the app imports nothing outside the
@@ -19,7 +21,7 @@ standard library. Install it properly with `pip install -e .` if you want the
 ## Tests
 
 ```bash
-python3 -m unittest discover -s . -p "test_*.py"     # ~236 tests, ~10 s
+python3 -m unittest discover -s . -p "test_*.py"     # ~325 tests, ~25 s
 python3 -m unittest tests.test_actions -v            # one module
 ```
 
@@ -79,6 +81,10 @@ because auto-placed rows were not sized by content, fixed with
 * **Layout knowledge belongs in `scanner.py`**, and any new assumption about
   X-Plane's file layout should be verified against a real install and written
   down in `docs/XPLANE_LIVERIES.md`.
+* **`--mock` keeps its flights to itself.** The tracker logs the simulated
+  flight into `<data>/mock/` and never moves an airframe, so trying the map
+  out leaves the pilot's logbook and fleet as they were. Keep it that way
+  (`FlightOps(state_dir=...)`).
 * **The sim link reads and never writes.** `simlink.py` subscribes to
   datarefs; it must never set one or send a command. A map that can move the
   aeroplane is a map that can crash it.

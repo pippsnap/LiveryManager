@@ -8,7 +8,9 @@ install rather than anywhere else on disk.
 
 from __future__ import annotations
 
+import os
 import sys
+import unittest
 from pathlib import Path
 from unittest import mock
 
@@ -85,6 +87,8 @@ class LaunchTests(InstallTestCase):
             actions.launch_xplane(self.root)
         self.assertIn("No X-Plane executable", str(ctx.exception))
 
+    # The check reads the file's mode bits, which Windows does not keep.
+    @unittest.skipIf(os.name == "nt", "no executable bit on Windows")
     def test_refuses_a_file_without_the_executable_bit(self):
         self._add("X-Plane-x86_64", executable=False)
         with mock.patch.object(sys, "platform", "linux"), \

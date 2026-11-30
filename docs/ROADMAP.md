@@ -14,6 +14,31 @@ installed. An unambiguous match — the pack's picker icons name an `.acf` you
 have — goes in without asking; anything else waits in the panel. The "zip with
 one extra folder level" case that silently breaks a paint is detected.
 
+## Done — a flight companion
+
+A SimToolkitPro-style shell with a sidebar: a dashboard of the flight in
+progress, automatic flight tracking into a logbook with a world map and CSV
+export, a fleet of airframes linked to installed liveries with their hours,
+and SimBrief plans that load by themselves. No plugin in the sim; the web API
+does it.
+
+## Next — the flight side
+
+* **Log one real flight.** Connected to a live 12.4.4 session, every dataref
+  resolves and `ENGN_running`'s shape is confirmed (docs/XPLANE_LIVERIES.md).
+  Still to see in a real flight: that the 5 Hz sampling catches the flare,
+  and that parking at the gate ends the flight.
+* **Prefer an airport with runways** when naming the departure and
+  arrival. `AirportIndex.nearest` can pick a heliport or seaplane base that
+  sits closer to the stand than the field's own datum.
+* **Airline logos** on logbook rows and fleet cards, from the livery's own
+  icon or an airline ICAO lookup.
+* **Pre-filled SimBrief dispatch.** The button opens `dispatch.php?newflight=1`
+  with the form fields SimBrief's API uses; whether the page reads them is
+  not documented, so check it with an account and adjust.
+* **Logbook import** from SimToolkitPro's CSV export, so years of flights
+  come across.
+
 ## Next — quality of life
 
 These are small, self-contained, and each one is useful on its own.

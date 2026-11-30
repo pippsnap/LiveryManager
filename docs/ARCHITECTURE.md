@@ -44,6 +44,20 @@ own:
       └── wsclient.py ────► X-Plane's own web server on :8086
 ```
 
+The pilot's side - tracking, logbook, fleet, SimBrief - is a third facade,
+built on the map's sim link and the library:
+
+```
+                   ┌───────────────┐
+   browser ◄─poll──┤ flightops.py  │  FlightOps: two background loops
+                   └─┬──┬───┬───┬──┘
+                     │  │   │   └─► simbrief.py   (poller: new OFP -> route)
+          tracker.py◄┘  │   └─────► fleet.py      (airframes, by registration)
+     (5 Hz, from the    └─────────► logbook.py    (finished flights)
+      map's SimLink)                    │
+                                  jsonstore.py    (atomic JSON, app data dir)
+```
+
 `LiveryLibrary` is the only thing the two front ends talk to. Both the CLI and
 the web UI are thin: they format output and collect input, and every decision
 about the filesystem lives below them. Adding a third front end (a native GUI,
@@ -74,6 +88,12 @@ say) means implementing exactly one interface.
 | `fms.py` | Filed `.fms` flight plans. |
 | `simbrief.py` | Fetching an OFP by pilot ID, and writing it out as a plan the rest of the map already understands. |
 | `web/static/map.*` | The map page: a Cesium globe, framed by the shell. |
+| `tracker.py` | One flight, gate to gate, as a pure state machine fed snapshots: phases, times, fuel, distance, the landing. |
+| `logbook.py` | Finished flights in `logbook.json`: validation, stats, CSV. |
+| `fleet.py` | Airframes in `fleet.json`, and reading a registration and airline out of a livery's name. |
+| `flightops.py` | The facade over those three and SimBrief: the sampler and poller threads, and filling a flight in from the plan and the airframe. |
+| `jsonstore.py` | Atomic JSON writes; a damaged file is set aside, never overwritten. |
+| `web/static/ops.js` | Dashboard, Plan a Flight, Logbook, Fleet and Settings. Leaflet is loaded from unpkg the first time a map is shown. |
 
 ## Decisions worth knowing
 
@@ -133,6 +153,36 @@ local. Nothing is installed on a guess — `staging.py` ranks the aircraft you
 own against the pack, and only an unambiguous match is installed without being
 asked (`LiveryLibrary._certain`).
 
+**The tracker is a pure function of snapshots.** `FlightTracker.update`
+takes the dict `SimLink.snapshot` produces and a timestamp, and nothing else.
+The tests fly whole flights through it as lists of dicts, so every number it
+logs is checked exactly, and the live sim, the mock and a test all drive the
+same code.
+
+**Durations are sim time, stamps are wall time.** Block and air time are
+summed from the sim's zulu clock, so pause and time acceleration behave the
+way they do for the aircraft. When something happened is the real clock.
+
+**A flight survives the app.** The flight in progress is saved every 15 s
+and on every phase change. On restart it resumes; a position jump on the
+first sample is accepted only if an airliner could have flown it in the time
+the app was closed, so restarting the sim elsewhere is still a reposition.
+
+**The airframe is a record, the livery is a link.** An airframe is linked to
+a livery by aircraft id and livery *name*, because a livery's id follows its
+folder and enabling or disabling it moves the folder. Stats are never stored
+on the airframe; they are summed from the logbook when asked, so editing or
+deleting a flight cannot leave them wrong.
+
+**A new SimBrief plan never lands mid-flight.** The poller applies a new OFP
+at once on the ground; airborne it is held and applied when the flight is
+logged. Pressing *Check SimBrief now* is the user saying they mean it, and
+applies immediately.
+
+**The simulated flight has its own logbook.** `--mock` runs `FlightOps` with
+a `state_dir`, so the flights it logs and its flight in progress live in
+`<data>/mock/`, and airframes are not moved.
+
 ## Data flow of a click
 
 1. The browser POSTs `/api/livery/<id>/disable` with the session token.
@@ -142,6 +192,22 @@ asked (`LiveryLibrary._certain`).
    existing destination, and renames the folder into `liveries_disabled/`.
 5. `LiveryLibrary` re-scans and returns the whole library.
 6. The page re-renders from that payload — no client-side state to drift.
+
+## Data flow of a flight
+
+1. `FlightOps._sample_loop` reads `SimLink.snapshot()` five times a second
+   and calls `FlightTracker.update`.
+2. Moving on the ground starts a flight at the nearest `apt.dat` airport;
+   two samples off the ground are a takeoff; the last vertical speed seen in
+   the air is the landing rate; stopped with the brake set or the engines
+   off is the arrival.
+3. `FlightTracker._complete` builds the entry and hands it to
+   `FlightOps._log`, which adds the SimBrief plan if it departed from the
+   same field, and the airframe being flown.
+4. `Logbook.add` validates and writes it; the airframe is moved to the
+   destination; a plan that was held back is applied.
+5. The next `/api/live` poll carries a "logged" event, and the page reloads
+   the logbook and fleet.
 
 ## Data flow of a download
 

@@ -42,16 +42,21 @@ const ionToken = params.get('ion');
 // ?map=<key>, or cycle them in flight with M. Satellite is the default — it is
 // what the forward and tail views want; the vector maps are lighter to fetch
 // and read better as maps. `retina` sources take a {scale} tag.
+//
+// CARTO's basemaps used to fill the first three slots. Checked in November
+// 2026, they answer every keyless request with an "API KEY REQUIRED" tile, so the same
+// three styles now come from Esri's keyless services. The keys are kept so a
+// choice saved in localStorage still resolves.
 const BASEMAPS = {
-  dark:    { labelled: true, label: 'Dark map', retina: true, maximumLevel: 18,
-             url: 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{scale}.png',
-             credit: '© OpenStreetMap contributors © CARTO' },
-  light:   { labelled: true, label: 'Light map', retina: true, maximumLevel: 18,
-             url: 'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}{scale}.png',
-             credit: '© OpenStreetMap contributors © CARTO' },
-  voyager: { labelled: true, label: 'Voyager map', retina: true, maximumLevel: 18,
-             url: 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{scale}.png',
-             credit: '© OpenStreetMap contributors © CARTO' },
+  dark:    { labelled: true, label: 'Dark map', maximumLevel: 16,
+             url: 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+             credit: '© Esri, HERE, Garmin, © OpenStreetMap contributors' },
+  light:   { labelled: true, label: 'Light map', maximumLevel: 16,
+             url: 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+             credit: '© Esri, HERE, Garmin, © OpenStreetMap contributors' },
+  voyager: { labelled: true, label: 'Street map', maximumLevel: 19,
+             url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+             credit: '© Esri, HERE, Garmin, © OpenStreetMap contributors' },
   osm:     { labelled: true, label: 'OpenStreetMap', maximumLevel: 19,
              url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
              credit: '© OpenStreetMap contributors' },

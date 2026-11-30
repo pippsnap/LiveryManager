@@ -400,6 +400,59 @@ Three things about it are not obvious and cost time if you rediscover them:
 String datarefs (`acf_descrip`, `acf_tailnum`) arrive base64-encoded and
 NUL-padded.
 
+### What the flight tracker reads
+
+The logbook is filled by `tracker.py` from the same subscription the map
+uses, plus four datarefs. All of them were checked against the list the sim
+ships, `<X-Plane 12>/Resources/plugins/DataRefs.txt` (build 1210 on the
+developer's Windows install), rather than taken from memory:
+
+| Dataref | Type | Unit | Used for |
+| --- | --- | --- | --- |
+| `sim/flightmodel/weight/m_fuel_total` | float | kg | fuel at block off / on |
+| `sim/cockpit2/controls/parking_brake_ratio` | float | ratio | "parked" at the gate |
+| `sim/flightmodel/engine/ENGN_running` | int[16] | boolean | "parked": engines off |
+| `sim/flightmodel/forces/g_nrml` | float | G | touchdown load |
+| `sim/aircraft/view/acf_ICAO` | byte[40] | string | the type, for the logbook |
+
+`m_fuel_total` is in kilograms. Its neighbour `sim/aircraft/weight/acf_m_fuel_tot`
+is documented in the same file as "appears to be in lbs" — it is the
+aircraft's fuel *capacity*, not what is in the tanks, and is not used.
+
+**Array datarefs arrive as a JSON array of every slot.** Verified against
+X-Plane 12.4.4 on Windows with the ToLiss A320neo parked cold and dark at
+LSZH: subscribing to `ENGN_running` without an index delivered
+
+```
+{"engRunning": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "engines": 2,
+ "fuelKg": 7000.0, "parkBrake": 1.0, "onGround": 1}
+```
+
+All sixteen slots come, whatever the aircraft has, so
+`simlink._running_engines` counts only the first `acf_num_engines` of them.
+All 30 datarefs the app asks for resolved on that install.
+
+**`altitude_ft_pilot` is the altimeter, not the elevation.** In the same
+session the A320 at LSZH (field elevation 1,416 ft) read 957 ft: a cold and
+dark cockpit whose baro is not set to local QNH. The readouts show it because
+it is what the pilot sees; anything that needs where the aircraft really is -
+the map's camera, the trail - uses `sim/flightmodel/position/elevation`.
+
+**On Windows, a running X-Plane is recognised by its web API.** The process
+check in `actions.is_running` only sees an X-Plane this app started (or, on
+Linux, any process from the install). When the web API answers, the server
+reports the sim as running and refuses to launch a second copy.
+
+Two things the tracker deliberately does with these:
+
+* **Durations come from `sim/time/zulu_time_sec`**, not the wall clock, so a
+  paused sim stops the block clock and time acceleration speeds it up. The
+  clock wraps at midnight; a jump of more than 15 minutes between samples is
+  the user changing the time, and is not counted.
+* **The landing rate is the last `vh_ind_fpm` seen in the air.** By the first
+  sample with `onground_any` set, the gear has already absorbed the descent
+  and the value is near zero. The tracker samples at 5 Hz.
+
 ### `hpath` is not a track when the aircraft is stopped
 
 `sim/flightmodel/position/hpath` is the direction of the velocity vector, so

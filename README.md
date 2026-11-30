@@ -1,10 +1,14 @@
 # LiveryManager
 
-A local app for keeping an overview of the liveries installed in your
-**X-Plane 12** aircraft. Point it at your X-Plane folder and it finds every
-aircraft, every livery, what they weigh, what they look like, and what is
-broken — then lets you enable, disable, rename and delete them without digging
-through folders.
+A flight companion for **X-Plane 12**. It manages the liveries installed in
+your aircraft, keeps your fleet of airframes and your pilot logbook, loads
+your SimBrief plans by itself, tracks every flight from gate to gate, and
+follows it on a seatback-style moving map.
+
+It does what SimToolkitPro does for X-Plane without its connector: there is
+**no plugin to install into the sim**. LiveryManager reads X-Plane through the
+web API built into 12.1.1 and later, so there is nothing in the sim to crash —
+and it only ever reads.
 
 ![The livery browser](docs/screenshot.png)
 
@@ -70,6 +74,42 @@ liverymanager
   not obvious it waits and asks. You can also drop a `.zip` onto the panel, or
   point it at archives you downloaded earlier.
 
+## Flying with it
+
+The app opens on the **Dashboard**: the flight in progress, the airframe you
+are flying, your SimBrief plan, your last landing and your logbook totals.
+The sidebar has the rest.
+
+* **Flights are tracked by themselves.** The moment the aircraft moves, a
+  flight starts. The tracker follows it through taxi, takeoff, climb, cruise,
+  descent, approach and landing, and logs it when you park — stopped with
+  the parking brake set or the engines off. It records block and air time
+  (in sim time, so pausing and time acceleration are handled), fuel used,
+  distance flown, the landing rate and G, bounces, the highest altitude and
+  the track. Taxiing out and back without taking off is not logged. Closing
+  the app mid-flight is fine: the flight is saved and picked up again.
+* **My Logbook** shows every flight on a world map with totals, search and
+  sorting. Open a flight for its track, times and landing; correct any field,
+  add flights by hand, or export the lot as CSV.
+* **My Fleet** is your airframes: registration, type, airline, where it is
+  parked, and its hours, flights, fuel burned and distance from the logbook.
+  An airframe points at an aircraft and livery you have installed, so its
+  card shows that livery. *Add to fleet* on any livery fills the airframe in
+  from the livery's name (`[IAE] Airbus Prototype F-WWDB` becomes F-WWDB,
+  Airbus Prototype). Pick the airframe you are flying — or let a SimBrief plan
+  that names its registration pick it — and every flight is logged against
+  it, then the airframe is parked at the destination.
+* **Plan a Flight** shows the whole SimBrief OFP — route, fuel, weights,
+  schedule, METARs and the navlog — and starts a new one: choose an airframe
+  and the departure is its current location. With your pilot ID saved in
+  **Settings**, the app checks SimBrief every few minutes and loads a new
+  plan onto the map without a click. A plan generated mid-flight waits until
+  the current flight is logged rather than replacing it.
+
+Everything is kept in the app's own data folder (`%LOCALAPPDATA%\liverymanager`
+on Windows, `~/.local/share/liverymanager` on Linux): `logbook.json`,
+`fleet.json` and the flight in progress. Nothing of it is written into X-Plane.
+
 ## The moving map
 
 The app also flies with you. Switch to **Map** in the top bar and you get a
@@ -130,7 +170,7 @@ python3 -m liverymanager web --mock            # a simulated LSZH → OMDB leg
 python3 -m liverymanager web --mock --speed 400 # the whole flight in a minute
 ```
 
-The basemaps (Esri, CARTO, OpenStreetMap, OpenTopoMap, EOX Sentinel-2),
+The basemaps (Esri, OpenStreetMap, OpenTopoMap, EOX Sentinel-2),
 terrain and Cesium itself are fetched from their public CDNs, so the map — and
 only the map — needs a network connection.
 
@@ -201,13 +241,19 @@ That was the main design constraint. The rules the code follows:
 python3 -m unittest discover -s . -p "test_*.py"
 ```
 
-Around 230 tests covering detection, validation, scanning, every mutation,
-unpacking, installing, the safety guards, the HTTP layer, and the map's
-airport, flight-plan and sim-link parsing. They build a synthetic X-Plane tree in a
+Around 325 tests covering detection, validation, scanning, every mutation,
+unpacking, installing, the safety guards, the HTTP layer, the map's
+airport, flight-plan and sim-link parsing, and the flight tracker, logbook,
+fleet and SimBrief polling — whole flights are flown through the tracker as
+scripted snapshots. They build a synthetic X-Plane tree in a
 temporary folder and never touch your real install.
 
 ## Status
 
 Version 0.1. Managing your library, installing what you download, and the
-moving map all work and are tested against a real installation. The app never
+moving map all work and are tested against a real installation. The flight
+tracker, logbook and fleet are tested against the simulated flight
+(`--mock`) and scripted flights, and the app has been connected to a live
+X-Plane 12.4.4 session: every dataref resolves and the parked state reads
+correctly. A whole flight has not yet been logged from the live sim. The app never
 fetches liveries itself — your browser downloads, LiveryManager installs.

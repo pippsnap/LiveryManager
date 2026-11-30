@@ -74,6 +74,15 @@ class Config:
     #: SimBrief pilot ID, remembered after the first successful import so the
     #: number off the account page is typed once rather than every flight.
     simbrief_id: str = ""
+    #: Fetch the latest OFP on a timer, so a plan generated on simbrief.com
+    #: shows up without a click. A new plan never replaces the one being
+    #: flown - it waits until the flight is logged (see flightops.py).
+    simbrief_auto: bool = True
+    simbrief_interval_min: int = 3
+    #: Log every flight from the sim into the logbook without being asked.
+    track_flights: bool = True
+    #: How weights are shown. Everything is stored in kilograms.
+    weight_unit: str = "kg"
 
     @property
     def configured(self) -> bool:
@@ -101,9 +110,10 @@ class Config:
         return cls(**{k: v for k, v in raw.items() if k in known})
 
     def save(self) -> Path:
+        # Saved from HTTP threads and the SimBrief poller alike, so through
+        # the shared writer: a unique temporary file, under one lock.
+        from .jsonstore import write_text
+
         path = config_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        write_text(path, json.dumps(asdict(self), indent=2) + "\n")
         return path

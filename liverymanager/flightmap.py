@@ -127,7 +127,11 @@ class FlightMap:
         in the same list as anything filed from the sim; setting the route
         from it is then the ordinary path.
         """
-        brief = simbrief.briefing(simbrief.fetch(pilot_id))
+        return self.apply_ofp(simbrief.fetch(pilot_id))
+
+    def apply_ofp(self, data: dict) -> dict:
+        """File an OFP already fetched, and make its route the one flown."""
+        brief = simbrief.briefing(data)
         simbrief.save(brief)
         with self._lock:
             self.brief = brief

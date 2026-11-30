@@ -62,10 +62,18 @@ REFS: dict[str, tuple[str, ...]] = {
     "acf": ("sim/aircraft/view/acf_descrip",),
     "tail": ("sim/aircraft/view/acf_tailnum",),
     "engines": ("sim/aircraft/engine/acf_num_engines",),
+    "acfIcao": ("sim/aircraft/view/acf_ICAO",),
+    # What the flight tracker needs to tell a parked aircraft from a taxiing
+    # one, and to log fuel and the landing. All listed in the sim's own
+    # Resources/plugins/DataRefs.txt - see docs/XPLANE_LIVERIES.md.
+    "fuelKg": ("sim/flightmodel/weight/m_fuel_total",),
+    "parkBrake": ("sim/cockpit2/controls/parking_brake_ratio",),
+    "engRunning": ("sim/flightmodel/engine/ENGN_running",),
+    "gLoad": ("sim/flightmodel/forces/g_nrml",),
 }
 
 #: String datarefs arrive base64-encoded and NUL-padded.
-STRING_KEYS = ("acf", "tail")
+STRING_KEYS = ("acf", "tail", "acfIcao")
 
 RECONNECT_SECONDS = 3.0
 #: No packet for this long means the sim is paused, gone, or the aircraft was
@@ -80,6 +88,21 @@ STALE_SECONDS = 2.0
 #: the only honest answer. Five knots is walking pace - slower than any taxi
 #: where the difference between nose and track matters.
 TRACK_VALID_KT = 5.0
+
+
+def _running_engines(value, engines) -> int | None:
+    """How many engines are turning, from the sim's 16-slot array.
+
+    Only the slots the aircraft actually has are counted: the rest of the
+    array is whatever the sim leaves there. A scalar is accepted too, so a
+    reply that collapses the array to one value still reads sensibly.
+    """
+    if isinstance(value, bool) or isinstance(value, (int, float)):
+        return 1 if value else 0
+    if not isinstance(value, list):
+        return None
+    count = int(engines) if isinstance(engines, (int, float)) and engines > 0 else len(value)
+    return sum(1 for v in value[:count] if isinstance(v, (int, float)) and v)
 
 
 def _decode_string(value) -> str | None:
@@ -198,6 +221,11 @@ class SimLink:
             "acf": _decode_string(raw.get("acf")),
             "tail": _decode_string(raw.get("tail")),
             "engines": raw.get("engines"),
+            "acfIcao": _decode_string(raw.get("acfIcao")),
+            "fuelKg": num("fuelKg") if "fuelKg" in raw else None,
+            "parkBrake": num("parkBrake") if "parkBrake" in raw else None,
+            "engRunning": _running_engines(raw.get("engRunning"), raw.get("engines")),
+            "gLoad": num("gLoad") if "gLoad" in raw else None,
         }
 
     # --- the real sim --------------------------------------------------------
@@ -296,8 +324,14 @@ class SimLink:
     # --- the mock ------------------------------------------------------------
 
     def _mock_loop(self) -> None:
-        """Fly LSZH -> OMDB on a great circle, so the map can be worked on
-        without starting the sim."""
+        """Fly LSZH -> OMDB gate to gate, so the map and the flight tracker
+        can be worked on without starting the sim.
+
+        One cycle is a whole flight: taxi out, take off, cruise, land, taxi
+        in, park with the brake set and the engines off, then a pause at the
+        gate before the next one starts back at Zurich. Time is sim time, so
+        ``mock_speed`` compresses the whole thing.
+        """
         lat1, lon1 = math.radians(47.4647), math.radians(8.5492)
         lat2, lon2 = math.radians(25.2528), math.radians(55.3644)
         angle = 2 * math.asin(math.sqrt(
@@ -305,7 +339,18 @@ class SimLink:
             + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2))
         total_nm = angle * 6371000 / 1852
         cruise_kt = 460.0
-        duration = total_nm / cruise_kt * 3600
+        elev = (1416.0, 62.0)                      # LSZH and OMDB field elevation, ft
+
+        # Phases in sim seconds; distances in nm along the great circle.
+        taxi_out, roll, rollout, taxi_in, parked = 360.0, 40.0, 40.0, 300.0, 600.0
+        taxi_kt = 15.0
+        out_nm = taxi_out * taxi_kt / 3600 + roll * 85 / 3600
+        air_nm = max(1.0, total_nm - out_nm)
+        air = air_nm / 430.0 * 3600                # at an average airborne speed
+        t_air = taxi_out + roll
+        t_land = t_air + air
+        t_in = t_land + rollout + taxi_in
+        cycle = t_in + parked
 
         def point(fraction: float) -> tuple[float, float]:
             a = math.sin((1 - fraction) * angle) / math.sin(angle)
@@ -315,39 +360,83 @@ class SimLink:
             z = a * math.sin(lat1) + b * math.sin(lat2)
             return math.atan2(z, math.hypot(x, y)), math.atan2(y, x)
 
+        def flown(t: float):
+            """Distance along the route, gs, altitude, vs, on ground, park brake."""
+            if t < taxi_out:
+                return t * taxi_kt / 3600, taxi_kt, elev[0], 0.0, True, 0.0
+            if t < t_air:
+                k = (t - taxi_out) / roll
+                nm = taxi_out * taxi_kt / 3600 + (t - taxi_out) * 85 / 3600
+                return nm, taxi_kt + k * 145, elev[0], 0.0, True, 0.0
+            if t < t_land:
+                f = (t - t_air) / air
+                profile = min(1.0, f / 0.06, (1 - f) / 0.09)
+                alt = elev[0] + (elev[1] - elev[0]) * f + profile * 37000
+                if profile >= 1:
+                    vs = 0.0
+                elif f < 0.5:
+                    vs = 2200.0
+                else:
+                    vs = -1800.0 if profile > 0.08 else (-700.0 if profile > 0.004 else -180.0)
+                return out_nm + f * air_nm, 160 + profile * (cruise_kt - 160), alt, vs, False, 0.0
+            if t < t_land + rollout:
+                k = (t - t_land) / rollout
+                return total_nm + (t - t_land) * 70 / 3600, 140 - k * 120, elev[1], 0.0, True, 0.0
+            base = total_nm + rollout * 70 / 3600
+            if t < t_in:
+                return base + (t - t_land - rollout) * taxi_kt / 3600, taxi_kt, elev[1], 0.0, True, 0.0
+            return base + taxi_in * taxi_kt / 3600, 0.0, elev[1], 0.0, True, 1.0
+
         elapsed = 0.0
+        clock = 36000.0
+        fuel = 21000.0
         while not self._stop.is_set():
-            elapsed = (elapsed + 0.1 * self.mock_speed) % duration
-            fraction = elapsed / duration
+            step = 0.1 * self.mock_speed
+            elapsed += step
+            clock += step
+            if elapsed >= cycle:
+                elapsed, fuel = 0.0, 21000.0
+            nm, gs, alt_ft, vs, on_ground, brake = flown(elapsed)
+            fraction = nm / total_nm
             lat, lon = point(fraction)
-            ahead_lat, ahead_lon = point(min(1.0, fraction + 0.0005))
+            ahead_lat, ahead_lon = point(fraction + 0.0005)
             delta = ahead_lon - lon
             track = math.degrees(math.atan2(
                 math.sin(delta) * math.cos(ahead_lat),
                 math.cos(lat) * math.sin(ahead_lat)
                 - math.sin(lat) * math.cos(ahead_lat) * math.cos(delta))) % 360
 
-            profile = min(1.0, fraction / 0.06, (1 - fraction) / 0.09)
-            alt_ft = 500 + profile * 37500
+            running = elapsed < t_in
+            if running:
+                fuel = max(0.0, fuel - step * (0.15 if on_ground else 0.9))
+            agl = 0.0 if on_ground else max(0.0, alt_ft - elev[1 if fraction > 0.5 else 0])
+            touchdown = on_ground and t_land <= elapsed < t_land + max(2.0, 2 * step)
             self._set({
                 "lat": math.degrees(lat), "lon": math.degrees(lon),
-                "elevM": alt_ft / M_TO_FT, "altFt": alt_ft, "aglM": alt_ft / M_TO_FT,
+                "elevM": alt_ft / M_TO_FT, "altFt": alt_ft, "aglM": agl / M_TO_FT,
                 "hdgTrue": track, "track": track,
-                "pitch": 8 * (1 - profile) if profile < 1 else 2.5,
-                "roll": math.sin(elapsed / 90) * 1.5,
-                "gsMs": (120 + profile * (cruise_kt - 120)) / MS_TO_KT,
-                "tasMs": (130 + profile * 480) / MS_TO_KT,
-                "iasKt": 180 + profile * 100,
-                "vsFpm": 2200 if profile < 1 and fraction < 0.5 else (-1800 if profile < 1 else 0),
+                "pitch": 0.0 if on_ground else (8.0 if vs > 0 else 2.5),
+                "roll": 0.0 if on_ground else math.sin(elapsed / 90) * 1.5,
+                "gsMs": gs / MS_TO_KT,
+                # Ground speed less the tailwind the mock reports, so the map's
+                # Mach readout sits near M0.80 in the cruise, not above M1.
+                "tasMs": (gs if on_ground else max(gs - 45.0, 140.0)) / MS_TO_KT,
+                "iasKt": gs if on_ground else min(gs, 280.0),
+                "vsFpm": vs,
                 "oatC": 15 - (alt_ft / 1000) * 1.98,
                 "windKt": 45 + math.sin(elapsed / 400) * 20, "windDir": 280,
-                "zuluSec": (36000 + elapsed) % 86400,
-                "localSec": (36000 + elapsed + 7200) % 86400,
+                "zuluSec": clock % 86400,
+                "localSec": (clock + 7200) % 86400,
                 "dateDays": 172, "flightTimeSec": elapsed,
-                "paused": 0, "onGround": 1 if fraction < 0.004 else 0,
+                "paused": 0, "onGround": 1 if on_ground else 0,
                 "acf": base64.b64encode(self.mock_acf.encode()).decode(),
                 "tail": base64.b64encode(b"HB-IFE").decode(),
+                "acfIcao": base64.b64encode(b"B738").decode(),
                 "engines": self.mock_engines,
+                "engRunning": [1 if running else 0] * self.mock_engines + [0] * (16 - self.mock_engines),
+                "fuelKg": fuel,
+                "parkBrake": brake,
+                "gLoad": 1.25 if touchdown else 1.0,
             })
             self.connected = True
             self._stop.wait(0.1)

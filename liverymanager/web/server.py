@@ -30,6 +30,9 @@ from .. import __version__
 from ..actions import ActionError
 from ..simbrief import SimBriefError
 from ..flightmap import FlightMap
+from ..flightops import FlightOps, mock_dir
+from ..fleet import FleetError
+from ..logbook import LogbookError
 from ..archive import ArchiveError
 from ..staging import StagingError
 from ..library import LiveryLibrary
@@ -52,10 +55,12 @@ class Api:
         library: LiveryLibrary,
         shutdown: threading.Event,
         flightmap: FlightMap | None = None,
+        ops: FlightOps | None = None,
     ) -> None:
         self.library = library
         self.shutdown = shutdown
         self.flightmap = flightmap
+        self.flightops = ops
 
     def state(self, query: dict) -> dict:
         config = self.library.config
@@ -66,11 +71,24 @@ class Api:
             "recent_paths": config.recent_paths,
             "disabled_dir_name": config.disabled_dir_name,
             "thumbnails": HAVE_PILLOW,
-            "xplane": self.library.xplane_status(),
+            "xplane": self._xplane_status(),
         }
         if not self.library.configured:
             data["detected"] = [v.to_dict() for v in self.library.detect()]
         return data
+
+    def _sim_connected(self) -> bool:
+        link = self.flightmap.link if self.flightmap is not None else None
+        return bool(link and link.connected and not link.mock)
+
+    def _xplane_status(self) -> dict:
+        """The process check only sees an X-Plane started from this app (or,
+        on Linux, from this install). A live web-API connection is better
+        evidence than either, so it counts too."""
+        status = self.library.xplane_status()
+        if self._sim_connected():
+            status["running"] = True
+        return status
 
     def detect(self, query: dict) -> dict:
         return {"detected": [v.to_dict() for v in self.library.detect()]}
@@ -131,8 +149,10 @@ class Api:
         }
 
     def launch(self, body: dict) -> dict:
+        if self._sim_connected():
+            raise ActionError("X-Plane is already running.")
         result = self.library.launch_xplane()
-        return {"result": result.to_dict(), "xplane": self.library.xplane_status()}
+        return {"result": result.to_dict(), "xplane": self._xplane_status()}
 
     def watch_settings(self, body: dict) -> dict:
         """Turn watching or auto-install on and off, and remember the choice."""
@@ -255,6 +275,11 @@ class Api:
     def map_simbrief(self, body: dict) -> dict:
         """Import an OFP. A successful ID is remembered so it is typed once."""
         pilot_id = str(body.get("pilotId") or self.library.config.simbrief_id or "").strip()
+        if self.flightops is not None:
+            # Through the poller's front door, so it knows this plan is seen.
+            result = self.flightops.check_simbrief(pilot_id, apply_now=True)
+            result["pilotId"] = pilot_id
+            return result
         result = self.map.import_simbrief(pilot_id)
         if pilot_id != self.library.config.simbrief_id:
             self.library.config.simbrief_id = pilot_id
@@ -279,6 +304,122 @@ class Api:
                 raise ActionError(f"No flight plan named {body['plan']}.")
             return route
         return self.map.set_route(body.get("origin"), body.get("dest"))
+
+    # --- flight operations: tracker, logbook, fleet, SimBrief ----------------
+
+    @property
+    def ops(self) -> FlightOps:
+        if self.flightops is None:
+            raise ActionError("Flight tracking is not running.")
+        return self.flightops
+
+    def live(self, query: dict) -> dict:
+        return self.ops.live()
+
+    def flight_action(self, action: str, body: dict) -> dict:
+        if action == "finish":
+            stored = self.ops.finish_flight()
+            message = "Flight logged." if stored else "Nothing to log: the flight never took off."
+            return {"result": {"ok": True, "message": message}, "flight": stored}
+        if action == "discard":
+            self.ops.discard_flight()
+            return {"result": {"ok": True, "message": "Flight discarded."}}
+        raise ActionError(f"Unknown action '{action}'.")
+
+    def logbook(self, query: dict) -> dict:
+        return self.ops.logbook_payload()
+
+    def logbook_add(self, body: dict) -> dict:
+        return {"flight": self.ops.add_manual(body), **self.ops.logbook_payload()}
+
+    def logbook_action(self, flight_id: str, action: str, body: dict) -> dict:
+        if action == "update":
+            flight = self.ops.logbook.update(flight_id, body)
+        elif action == "delete":
+            flight = self.ops.logbook.delete(flight_id)
+        else:
+            raise ActionError(f"Unknown action '{action}'.")
+        return {"flight": flight, **self.ops.logbook_payload()}
+
+    def fleet(self, query: dict) -> dict:
+        return self.ops.fleet_payload()
+
+    def fleet_suggest(self, query: dict) -> dict:
+        livery_id = (query.get("livery") or [""])[0]
+        if not re.fullmatch(r"[0-9a-f]{6,32}", livery_id):
+            raise ActionError("Unknown livery.")
+        return {"airframe": self.ops.suggest_airframe(livery_id)}
+
+    def fleet_add(self, body: dict) -> dict:
+        frame = self.ops.fleet.add(body)
+        if body.get("activate"):
+            self.ops.fleet.activate(frame["id"])
+        return {"airframe": frame, **self.ops.fleet_payload()}
+
+    def fleet_action(self, airframe_id: str, action: str, body: dict) -> dict:
+        fleet = self.ops.fleet
+        if action == "update":
+            frame = fleet.update(airframe_id, body)
+        elif action == "delete":
+            frame = fleet.delete(airframe_id)
+        elif action == "activate":
+            frame = fleet.activate(airframe_id)
+        elif action == "deactivate":
+            fleet.activate(None)
+            frame = fleet.get(airframe_id)
+        else:
+            raise ActionError(f"Unknown action '{action}'.")
+        return {"airframe": frame, **self.ops.fleet_payload()}
+
+    def simbrief_status(self, query: dict) -> dict:
+        return self.ops.simbrief_status()
+
+    def simbrief_refresh(self, body: dict) -> dict:
+        pilot_id = str(body.get("pilotId") or "").strip() or None
+        result = self.ops.check_simbrief(pilot_id, apply_now=bool(body.get("apply", True)))
+        return {"result": result, **self.ops.simbrief_status()}
+
+    def settings(self, query: dict) -> dict:
+        config = self.library.config
+        folder = self.library.downloads_dir()
+        return {
+            "xplane_path": config.xplane_path,
+            "simbrief_id": config.simbrief_id,
+            "simbrief_auto": config.simbrief_auto,
+            "simbrief_interval_min": config.simbrief_interval_min,
+            "track_flights": config.track_flights,
+            "weight_unit": config.weight_unit,
+            "watch_downloads": config.watch_downloads,
+            "auto_install": config.auto_install,
+            "downloads_dir": str(folder) if folder else "",
+            "version": __version__,
+        }
+
+    def save_settings(self, body: dict) -> dict:
+        config = self.library.config
+        if "simbrief_id" in body:
+            ident = str(body["simbrief_id"] or "").strip()
+            if ident and not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", ident):
+                raise ActionError("A SimBrief pilot ID is a number, or your SimBrief username.")
+            config.simbrief_id = ident
+        if "simbrief_auto" in body:
+            config.simbrief_auto = bool(body["simbrief_auto"])
+        if "simbrief_interval_min" in body:
+            try:
+                minutes = int(body["simbrief_interval_min"])
+            except (TypeError, ValueError):
+                raise ActionError("The SimBrief interval is a number of minutes.") from None
+            config.simbrief_interval_min = max(1, min(60, minutes))
+        if "track_flights" in body:
+            config.track_flights = bool(body["track_flights"])
+        if "weight_unit" in body:
+            if body["weight_unit"] not in ("kg", "lbs"):
+                raise ActionError("Weights are shown in kg or lbs.")
+            config.weight_unit = body["weight_unit"]
+        config.save()
+        if self.flightops is not None:
+            self.flightops.poke_simbrief()
+        return self.settings({})
 
     def trash_action(self, action: str, body: dict) -> dict:
         if action == "restore":
@@ -408,10 +549,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.api.map_layout(query))
             if path == "/api/map/briefing":
                 return self._json(self.api.map_briefing(query))
+            if path == "/api/live":
+                return self._json(self.api.live(query))
+            if path == "/api/logbook":
+                return self._json(self.api.logbook(query))
+            if path == "/api/logbook.csv":
+                body = self.api.ops.logbook.to_csv().encode("utf-8-sig")
+                return self._send(HTTPStatus.OK, body, "text/csv; charset=utf-8", {
+                    "Content-Disposition": 'attachment; filename="logbook.csv"',
+                    "Cache-Control": "no-store"})
+            if path == "/api/fleet":
+                return self._json(self.api.fleet(query))
+            if path == "/api/fleet/suggest":
+                return self._json(self.api.fleet_suggest(query))
+            if path == "/api/simbrief":
+                return self._json(self.api.simbrief_status(query))
+            if path == "/api/settings":
+                return self._json(self.api.settings(query))
             match = re.fullmatch(r"/api/thumb/([0-9a-f]{6,32})", path)
             if match:
                 return self._serve_thumb(match.group(1))
-        except (ActionError, ArchiveError, StagingError, SimBriefError) as exc:
+        except (ActionError, ArchiveError, StagingError, SimBriefError, LogbookError, FleetError) as exc:
             return self._error(str(exc))
         except Exception as exc:  # pragma: no cover - last-resort guard
             return self._error(f"Unexpected error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -451,6 +609,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.api.map_route(body))
             if path == "/api/map/simbrief":
                 return self._json(self.api.map_simbrief(body))
+            if path == "/api/settings":
+                return self._json(self.api.save_settings(body))
+            if path == "/api/simbrief/refresh":
+                return self._json(self.api.simbrief_refresh(body))
+            if path == "/api/logbook":
+                return self._json(self.api.logbook_add(body))
+            if path == "/api/fleet":
+                return self._json(self.api.fleet_add(body))
+            match = re.fullmatch(r"/api/flight/(\w+)", path)
+            if match:
+                return self._json(self.api.flight_action(match.group(1), body))
+            match = re.fullmatch(r"/api/logbook/([0-9a-f]{6,32})/(\w+)", path)
+            if match:
+                return self._json(self.api.logbook_action(match.group(1), match.group(2), body))
+            match = re.fullmatch(r"/api/fleet/([0-9a-f]{6,32})/(\w+)", path)
+            if match:
+                return self._json(self.api.fleet_action(match.group(1), match.group(2), body))
             if path == "/api/quit":
                 self.api.shutdown.set()
                 return self._json({"ok": True})
@@ -463,7 +638,7 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/trash/(\w+)", path)
             if match:
                 return self._json(self.api.trash_action(match.group(1), body))
-        except (ActionError, ArchiveError, StagingError, SimBriefError) as exc:
+        except (ActionError, ArchiveError, StagingError, SimBriefError, LogbookError, FleetError) as exc:
             return self._error(str(exc))
         except Exception as exc:  # pragma: no cover - last-resort guard
             return self._error(f"Unexpected error: {exc}", HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -560,12 +735,14 @@ def serve(
         mock=mock, mock_speed=mock_speed, mock_acf=mock_acf, mock_engines=mock_engines,
         host=xp_host, port=xp_port,
     )
-    api = Api(library, shutdown, flightmap)
+    ops = FlightOps(library, flightmap, state_dir=mock_dir() if mock else None)
+    api = Api(library, shutdown, flightmap, ops)
     handler = partial(Handler, api=api, token=token)
     httpd = ThreadingHTTPServer((host, chosen_port), handler)
     library.adopt_staged()
     library.start_watching()
     flightmap.start()
+    ops.start()
     httpd.daemon_threads = True
 
     url = f"http://{host}:{chosen_port}/?t={token}"
@@ -576,6 +753,7 @@ def serve(
         lines.append(f"  X-Plane: {library.config.xplane_path}")
     if mock:
         lines.append("  Map: simulated flight (--mock), X-Plane not required.")
+        lines.append(f"  Flights it logs go to a separate logbook in {mock_dir()}.")
     lines.append("  Press Ctrl+C to stop.\n")
     # Flushed explicitly so the URL shows up even when output is piped.
     print("\n".join(lines), flush=True)
@@ -592,6 +770,7 @@ def serve(
         print("\nStopping.")
     finally:
         shutdown.set()      # ends any open map stream before the socket goes
+        ops.stop()          # saves the flight in progress
         flightmap.stop()
         httpd.shutdown()
         httpd.server_close()

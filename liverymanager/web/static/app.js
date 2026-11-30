@@ -1,4 +1,8 @@
-/* LiveryManager UI - plain ES2020, no build step, no dependencies. */
+/* LiveryManager UI - plain ES2020, no build step, no dependencies.
+
+   This file is the shell (boot, setup, navigation) and the livery manager.
+   The pilot's side - dashboard, SimBrief, logbook, fleet, settings - is in
+   ops.js, which uses the helpers defined here. */
 
 const TOKEN = new URLSearchParams(location.search).get("t") || "";
 
@@ -10,6 +14,8 @@ const state = {
   view: "grid",
   hideEmpty: true,
   selected: null,
+  /* Livery ids some airframe in the fleet points at; ops.js keeps it. */
+  fleetLiveries: new Set(),
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -93,6 +99,7 @@ function showApp() {
   $("#app").classList.remove("hidden");
   renderAll();
   refreshTrashCount();
+  if (window.onAppReady) window.onAppReady();
 }
 
 /* ---------------------------------------------------------------- setup */
@@ -217,13 +224,15 @@ function renderStats() {
     <div class="stat"><b>${s.liveries}</b><span>liveries</span></div>
     <div class="stat"><b>${s.aircraft_with_liveries}</b><span>aircraft</span></div>
     <div class="stat"><b>${esc(s.size_human)}</b><span>on disk</span></div>
-    ${s.disabled ? `<div class="stat opt"><b>${s.disabled}</b><span>stowed</span></div>` : ""}
-    ${s.issues ? `<div class="stat alert"><b>${s.issues}</b><span>caution</span></div>` : ""}`;
+    ${s.disabled ? `<div class="stat opt"><b>${s.disabled}</b><span>disabled</span></div>` : ""}
+    ${s.issues ? `<div class="stat alert"><b>${s.issues}</b><span>problems</span></div>` : ""}`;
+  const issues = $("#nav-issues");
+  issues.textContent = s.issues;
+  issues.classList.toggle("hidden", !s.issues);
 
   // The status bar carries the install facts that used to crowd the sidebar.
   $("#statusbar").innerHTML = `
-    <div class="seg"><span class="led"></span>Connected</div>
-    <div class="seg">Path <span class="v path">${esc(state.library.xplane_path)}</span></div>
+    <div class="seg">X-Plane folder <span class="v path">${esc(state.library.xplane_path)}</span></div>
     ${state.library.version ? `<div class="seg">Sim <span class="v">${esc(state.library.version)}</span></div>` : ""}
     <div class="seg right">Scan <span class="v">${state.library.scan_seconds}s</span></div>`;
 }
@@ -312,7 +321,8 @@ function renderSidebar() {
 
 function cardHTML(lv) {
   const badges = [
-    lv.enabled ? "" : '<span class="badge off">stowed</span>',
+    lv.enabled ? "" : '<span class="badge off">disabled</span>',
+    state.fleetLiveries.has(lv.id) ? '<span class="badge fleet">in fleet</span>' : "",
     lv.issues.length ? `<span class="badge issue">${lv.issues.length} issue${lv.issues.length > 1 ? "s" : ""}</span>` : "",
     lv.tags.slice(0, 1).map((t) => `<span class="badge">${esc(t)}</span>`).join(""),
   ].join("");
@@ -382,7 +392,7 @@ function openDrawer(id) {
       <div class="drawer-section">
         <div class="status-strip ${lv.enabled ? "" : "off"}">
           <span class="led ${lv.enabled ? "" : "off"}"></span>
-          ${lv.enabled ? "Active — visible in X-Plane" : "Stowed — hidden from X-Plane"}
+          ${lv.enabled ? "Active — visible in X-Plane" : "Disabled — hidden from X-Plane"}
         </div>
       </div>
 
@@ -400,6 +410,16 @@ function openDrawer(id) {
           <button class="btn" data-act="reveal">${icon("folder")}Open folder</button>
           <button class="btn danger" data-act="delete">${icon("trash")}Delete</button>
         </div>
+      </div>
+
+      <div class="drawer-section">
+        <h3>Fleet</h3>
+        <p class="muted" style="margin:0 0 10px;font-size:13px;line-height:1.5">
+          ${state.fleetLiveries.has(lv.id)
+            ? "An airframe in your fleet flies this livery."
+            : "Make this paint an airframe in your fleet. The registration and airline are read from its name; you can correct them."}
+        </p>
+        <button class="btn primary" data-fleet>${icon("plus")}${state.fleetLiveries.has(lv.id) ? "Add another airframe" : "Add to fleet"}</button>
       </div>
 
       <div class="drawer-section">
@@ -424,6 +444,10 @@ function openDrawer(id) {
   $("#drawer").querySelectorAll("[data-act]").forEach((btn) => {
     btn.onclick = () => runAction(lv, btn.dataset.act, btn);
   });
+  $("#drawer").querySelector("[data-fleet]").onclick = () => {
+    closeDrawer();
+    if (window.openAirframeFromLivery) window.openAirframeFromLivery(lv.id);
+  };
 }
 
 function closeDrawer() {
@@ -552,14 +576,9 @@ function wireApp() {
     btn.innerHTML = label;
   };
 
-  $("#settings-btn").onclick = async () => {
-    const { detected } = await api("/api/detect");
-    renderSetup(detected);
-    $("#path-input").value = state.library ? state.library.xplane_path : "";
-    $("#validation").classList.add("hidden");
-    $("#save-btn").disabled = true;
-    $("#app").classList.add("hidden");
-    $("#setup").classList.remove("hidden");
+  $("#setup-cancel").onclick = () => {
+    $("#setup").classList.add("hidden");
+    $("#app").classList.remove("hidden");
   };
 
   $("#trash-btn").onclick = openTrash;
@@ -582,7 +601,8 @@ function wireApp() {
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
+    const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+    if (e.key === "/" && !typing && state.view === "liveries") {
       e.preventDefault();
       $("#search").focus();
     }
@@ -801,7 +821,7 @@ function renderLaunch() {
   button.title = status.running
     ? "X-Plane is already running"
     : `Start ${status.executable || "X-Plane 12"}`;
-  button.lastChild.textContent = status.running ? "Flying" : "Fly";
+  button.querySelector("span").textContent = status.running ? "X-Plane running" : "Start X-Plane";
 }
 
 function wireLaunch() {
@@ -834,6 +854,7 @@ async function refreshXplaneStatus() {
 
 function wireDownloads() {
   $("#downloads-btn").onclick = openDownloads;
+  $("#install-btn").onclick = openDownloads;
   // Deep link, so the panel can be opened straight from a bookmark.
   if (location.hash === "#get") setTimeout(openDownloads, 300);
 
@@ -883,36 +904,59 @@ function wireDownloads() {
   });
 }
 
-/* ----------------------------------------------------- the moving map */
-/* The map lives in a frame of its own (see index.html). Switching to it the
-   first time is what loads it, so a session that never opens the map never
-   pulls Cesium down; once loaded it stays, because tearing the frame down
-   would drop the stream and lose the trail behind the aircraft. */
+/* ------------------------------------------------------------ views */
+/* One view at a time, chosen from the sidebar. The map lives in a frame of
+   its own (see index.html): opening it the first time is what loads it, so
+   a session that never opens the map never pulls Cesium down. Once loaded it
+   stays, because tearing the frame down would drop the stream and lose the
+   trail behind the aircraft. */
+
+const VIEWS = ["dashboard", "map", "plan", "logbook", "fleet", "liveries", "settings"];
+
+/* Open the setup screen from Settings, to point the app at another install. */
+async function openSetup() {
+  const { detected } = await api("/api/detect");
+  renderSetup(detected);
+  $("#path-input").value = state.library ? state.library.xplane_path : "";
+  $("#validation").classList.add("hidden");
+  $("#save-btn").disabled = true;
+  $("#setup-cancel").classList.toggle("hidden", !state.configured);
+  $("#app").classList.add("hidden");
+  $("#setup").classList.remove("hidden");
+}
 
 function showView(name) {
-  const map = name === "map";
-  $("#app").classList.toggle("map-mode", map);
-  $("#map-view").classList.toggle("hidden", !map);
-  $(".body").classList.toggle("hidden", map);
-  $$("#view-switch .chip").forEach((c) => c.classList.toggle("active", c.dataset.view === name));
+  if (!VIEWS.includes(name)) name = "dashboard";
+  state.view = name;
+  $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${name}`));
+  $$(".nav-item[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
   const frame = $("#map-frame");
-  if (map && !frame.getAttribute("src")) {
+  if (name === "map" && !frame.getAttribute("src")) {
     frame.src = `/static/map.html?t=${encodeURIComponent(TOKEN)}`;
   }
+  document.title = `${$(`#view-${name}`).dataset.title} — LiveryManager`;
   try { localStorage.setItem("lm-view", name); } catch { /* private mode */ }
+  if (window.onView) window.onView(name);
 }
 
 function wireViews() {
-  $$("#view-switch .chip").forEach((chip) => {
-    chip.onclick = () => showView(chip.dataset.view);
-  });
+  $$(".nav-item[data-view]").forEach((btn) => { btn.onclick = () => showView(btn.dataset.view); });
+  $$("[data-goto]").forEach((btn) => { btn.onclick = () => showView(btn.dataset.goto); });
+
+  const shell = $("#app");
+  try { shell.classList.toggle("nav-small", localStorage.getItem("lm-nav") === "small"); } catch { /* */ }
+  $("#nav-collapse").onclick = () => {
+    shell.classList.toggle("nav-small");
+    try { localStorage.setItem("lm-nav", shell.classList.contains("nav-small") ? "small" : "wide"); } catch { /* */ }
+  };
+
   // ?view=map opens straight onto the map, which is also how a screenshot
   // of it is taken; otherwise the last view used wins.
   let start = new URLSearchParams(location.search).get("view");
   if (!start) {
     try { start = localStorage.getItem("lm-view"); } catch { /* private mode */ }
   }
-  showView(start === "map" ? "map" : "liveries");
+  showView(start || "dashboard");
 }
 
 wireDownloads();
